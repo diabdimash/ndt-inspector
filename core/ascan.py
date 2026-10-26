@@ -11,10 +11,17 @@ File format:
   - Each position has `num_samples` amplitude values (% FSH, 0-100)
 """
 
-import re, os
+import bisect
+import logging
+import os
+import re
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -37,13 +44,20 @@ class AScanIndex:
     encoding: str = "utf-8"
     # (x_pos, y_pos) → byte offset in file
 
+    _xs: Optional[List[float]] = field(default=None, repr=False)
+    _ys: Optional[List[float]] = field(default=None, repr=False)
+
     @property
     def x_positions(self) -> List[float]:
-        return sorted(set(k[0] for k in self.positions))
+        if self._xs is None:
+            self._xs = sorted(set(k[0] for k in self.positions))
+        return self._xs
 
     @property
     def y_positions(self) -> List[float]:
-        return sorted(set(k[1] for k in self.positions))
+        if self._ys is None:
+            self._ys = sorted(set(k[1] for k in self.positions))
+        return self._ys
 
     @property
     def count(self) -> int:
@@ -60,11 +74,20 @@ class AScanData:
 
     @property
     def time_axis_ns(self) -> List[float]:
-        """Time values (ns) for each sample point."""
+        """Time values (ns) for each sample point.
+
+        Uses the gate width when the header has one, otherwise the sample
+        rate, so the axis (and every thickness read from it) is never flat.
+        """
         n = len(self.amplitudes)
         if n <= 1:
             return [self.header.gate_start_ns]
-        dt = self.header.gate_width_ns / (n - 1)
+        if self.header.gate_width_ns > 0:
+            dt = self.header.gate_width_ns / (n - 1)
+        elif self.header.sample_rate_hz > 0:
+            dt = 1e9 / self.header.sample_rate_hz
+        else:
+            dt = 1.0
         return [self.header.gate_start_ns + i * dt for i in range(n)]
 
     def calc_thickness_mm(self, front_ns: float, back_ns: float) -> float:
@@ -76,14 +99,16 @@ class AScanData:
 
 # ── Header parsing ──────────────────────────────────────────────────────────
 
+_NUM = r"-?[\d.]+"
+
 _RE_VELOCITY = re.compile(r"Velocity\s+([\d.]+)\s*m/s", re.IGNORECASE)
 _RE_SAMPLE_RATE = re.compile(r"Sample Rate\s+([\d,]+)\s*Hz", re.IGNORECASE)
-_RE_GATE_START = re.compile(r"Gate Start\s+([\d,.]+)\s*ns", re.IGNORECASE)
+_RE_GATE_START = re.compile(r"Gate Start\s+(-?[\d,.]+)\s*ns", re.IGNORECASE)
 _RE_GATE_WIDTH = re.compile(r"Gate Width\s+([\d,.]+)\s*ns", re.IGNORECASE)
 _RE_NUM_SAMPLES = re.compile(r"Number of samples\s+(\d+)", re.IGNORECASE)
 _RE_PROBE_DELAY = re.compile(r"Probe Delay\s+([\d.]+)", re.IGNORECASE)
 _RE_POSITION = re.compile(
-    r"X Position\s*=\s*([\d.]+)\s*,\s*Y Position\s*=\s*([\d.]+)"
+    rf"X Position\s*=\s*({_NUM})\s*,\s*Y Position\s*=\s*({_NUM})"
 )
 
 
@@ -114,34 +139,34 @@ def _parse_header_line(line: str, header: AScanHeader):
         header.probe_delay_us = float(m.group(1))
 
 
-# ── Indexing ────────────────────────────────────────────────────────────────
+def _detect_encoding(path: Path) -> str:
+    with open(path, "rb") as fb:
+        bom = fb.read(4)
+    if bom[:2] == b'\xff\xfe':
+        return 'utf-16-le'
+    if bom[:2] == b'\xfe\xff':
+        return 'utf-16-be'
+    if bom[:3] == b'\xef\xbb\xbf':
+        return 'utf-8-sig'
+    if b'\x00' in bom:
+        return 'utf-16-le'
+    return 'utf-8'
 
+
+# ── Indexing ────────────────────────────────────────────────────────────────
 
 def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
     path = Path(filepath)
     if not path.exists() or not path.is_file():
-        print(f"[ASCAN-INDEX] File not found: {filepath}")
+        log.warning("A-scan file not found: %s", filepath)
         return None
 
     idx = AScanIndex(filepath=str(path))
     header = AScanHeader()
 
-    # Detect encoding from first bytes
     try:
-        with open(path, "rb") as fb:
-            bom = fb.read(4)
-        if bom[:2] == b'\xff\xfe':
-            enc = 'utf-16-le'
-        elif bom[:2] == b'\xfe\xff':
-            enc = 'utf-16-be'
-        elif bom[:3] == b'\xef\xbb\xbf':
-            enc = 'utf-8-sig'
-        elif b'\x00' in bom:
-            enc = 'utf-16-le'
-        else:
-            enc = 'utf-8'
-        print(f"[ASCAN-INDEX] Detected encoding: {enc}")
-    except Exception:
+        enc = _detect_encoding(path)
+    except OSError:
         enc = 'utf-8'
 
     # Parse header from first 16KB only
@@ -151,34 +176,28 @@ def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
         head_text = head_bytes.decode(enc, errors="replace")
         for line in head_text.splitlines():
             _parse_header_line(line.strip(), header)
-        print(f"[ASCAN-INDEX] Header: gate_start={header.gate_start_ns}, "
-              f"gate_width={header.gate_width_ns}, vel={header.velocity_mps}")
     except Exception as e:
-        print(f"[ASCAN-INDEX] Header parse error: {e}")
+        log.warning("A-scan header parse error in %s: %s", filepath, e)
 
     # Binary scan for position markers in large chunks
-    if enc in ('utf-16-le',):
-        marker = "X Position".encode('utf-16-le')  # b'X\x00 \x00P\x00...'
-        newline = b'\r\x00\n\x00'
-        nl_len = 4
-    elif enc in ('utf-16-be',):
+    if enc == 'utf-16-le':
+        marker = "X Position".encode('utf-16-le')
+        newline = b'\n\x00'
+    elif enc == 'utf-16-be':
         marker = "X Position".encode('utf-16-be')
-        newline = b'\x00\r\x00\n'
-        nl_len = 4
+        newline = b'\x00\n'
     else:
         marker = b'X Position'
         newline = b'\n'
-        nl_len = 1
+    nl_len = len(newline)
+    char_w = 2 if enc.startswith('utf-16') else 1
 
-    # Regex to extract X,Y from decoded snippet
-    re_xy = re.compile(r"X Position\s*=\s*([\d.]+)\s*,\s*Y Position\s*=\s*([\d.]+)")
-
-    CHUNK = 8 * 1024 * 1024  # 8MB chunks
-    OVERLAP = 256             # overlap to catch split markers
+    CHUNK = 8 * 1024 * 1024  # 8MB chunks (even, so UTF-16 stays aligned)
+    OVERLAP = 512             # overlap to catch markers split across chunks
 
     try:
         file_size = os.path.getsize(path)
-        t0 = __import__('time').time()
+        t0 = time.time()
         with open(path, "rb") as fb:
             file_offset = 0
             while file_offset < file_size:
@@ -187,55 +206,74 @@ def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
                 if not chunk:
                     break
 
-                # Search for all marker occurrences in this chunk
                 search_start = 0
                 while True:
                     pos = chunk.find(marker, search_start)
                     if pos == -1:
                         break
+                    search_start = pos + len(marker)
+                    if char_w == 2 and pos % 2:
+                        continue  # mis-aligned match inside a UTF-16 character
 
                     # Find the start of this line (search backwards for newline)
-                    line_start_in_chunk = chunk.rfind(newline, max(0, pos - 512), pos)
-                    if line_start_in_chunk == -1:
-                        line_start_in_chunk = 0
-                    else:
-                        line_start_in_chunk += nl_len
+                    nl = chunk.rfind(newline, max(0, pos - 512), pos)
+                    line_start = nl + nl_len if nl != -1 else pos
+                    if char_w == 2 and line_start % 2:
+                        line_start = pos
 
-                    # Absolute byte offset of the line in file
-                    abs_offset = file_offset + line_start_in_chunk
-
-                    # Decode a small window to extract X,Y
-                    snippet = chunk[pos:pos + 128].decode(enc, errors="replace")
-                    m = re_xy.search(snippet)
+                    snippet = chunk[pos:pos + 128 * char_w].decode(enc, errors="replace")
+                    m = _RE_POSITION.search(snippet)
                     if m:
-                        x = float(m.group(1))
-                        y = float(m.group(2))
-                        idx.positions[(x, y)] = abs_offset
+                        idx.positions[(float(m.group(1)), float(m.group(2)))] = (
+                            file_offset + line_start
+                        )
 
-                    search_start = pos + len(marker)
+                file_offset += CHUNK
 
-                file_offset += CHUNK  # overlap handles split markers
-
-        elapsed = __import__('time').time() - t0
         idx.header = header
         idx.encoding = enc
-        print(f"[ASCAN-INDEX] Done: {idx.count} positions in {elapsed:.1f}s")
+        log.info("Indexed %d A-scan positions in %.1fs (%s, %s)",
+                 idx.count, time.time() - t0, enc, filepath)
         return idx
 
-    except Exception as e:
-        print(f"[ASCAN-INDEX] Error: {e}")
-        import traceback
-        traceback.print_exc()
+    except Exception:
+        log.exception("Failed to index A-scan file %s", filepath)
         return None
+
+
+# Indexing a 1 GB file takes seconds, so indexes are cached per file and
+# rebuilt only when the file changes on disk.
+_INDEX_CACHE: Dict[str, Tuple[float, int, AScanIndex]] = {}
+_INDEX_LOCK = threading.Lock()
+
+
+def get_index(filepath: str) -> Optional[AScanIndex]:
+    """Return a cached index for ``filepath``, (re)building it if needed."""
+    try:
+        st = os.stat(filepath)
+    except OSError:
+        return None
+    key = os.path.abspath(filepath)
+    with _INDEX_LOCK:
+        hit = _INDEX_CACHE.get(key)
+        if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+            return hit[2]
+    idx = index_ascan_file(filepath)
+    if idx is not None:
+        with _INDEX_LOCK:
+            _INDEX_CACHE[key] = (st.st_mtime, st.st_size, idx)
+    return idx
 
 
 def read_ascan(filepath: str, offset: int, header: AScanHeader, encoding: str = "utf-8") -> Optional[AScanData]:
     """Read a single A-scan from file at given byte offset. Uses binary seek for accuracy."""
     try:
-        # Read a generous window from the byte offset (392 samples × ~8 chars each × 2 for utf16 ≈ 12KB)
+        # Room for every sample (up to ~10 chars each, x2 for UTF-16) plus the header line
+        char_w = 2 if encoding.startswith("utf-16") else 1
+        window = max(32768, (header.num_samples * 12 + 1024) * char_w)
         with open(filepath, "rb") as fb:
             fb.seek(offset)
-            raw = fb.read(32768)
+            raw = fb.read(window)
 
         text = raw.decode(encoding, errors="replace")
         lines = text.splitlines()
@@ -274,8 +312,18 @@ def read_ascan(filepath: str, offset: int, header: AScanHeader, encoding: str = 
         return AScanData(x_pos=x, y_pos=y, amplitudes=amplitudes, header=header)
 
     except Exception as e:
-        print(f"[ASCAN] Error reading at offset {offset}: {e}")
+        log.warning("Error reading A-scan at offset %s in %s: %s", offset, filepath, e)
         return None
+
+
+def _nearest(sorted_vals: List[float], target: float) -> float:
+    i = bisect.bisect_left(sorted_vals, target)
+    if i == 0:
+        return sorted_vals[0]
+    if i == len(sorted_vals):
+        return sorted_vals[-1]
+    before, after = sorted_vals[i - 1], sorted_vals[i]
+    return before if target - before <= after - target else after
 
 
 def find_nearest_position(
@@ -285,10 +333,18 @@ def find_nearest_position(
 ) -> Optional[Tuple[float, float]]:
     """
     Find the nearest indexed A-scan position to the given target coordinates.
-    Uses Euclidean distance. Returns (x, y) tuple or None if index is empty.
+    Returns (x, y) tuple or None if index is empty.
+
+    Scans are on a regular X/Y raster, so snapping each axis to its nearest
+    value is exact in the normal case; a full Euclidean search is only used
+    when that raster point is missing.
     """
     if not index.positions:
         return None
+
+    snapped = (_nearest(index.x_positions, target_x), _nearest(index.y_positions, target_y))
+    if snapped in index.positions:
+        return snapped
 
     best = None
     best_dist = float("inf")
@@ -301,6 +357,7 @@ def find_nearest_position(
 
 
 def get_ascan_for_cell(index, row_label, col_label):
+    """A-scan nearest to a grid cell: row label → Y position, column label → X."""
     try:
         target_y = float(row_label)
     except (ValueError, TypeError):
@@ -310,14 +367,11 @@ def get_ascan_for_cell(index, row_label, col_label):
     except (ValueError, TypeError):
         target_x = 0.0
 
-    print(f"[ASCAN] find_nearest: target_x={target_x}, target_y={target_y}")
     pos = find_nearest_position(index, target_x, target_y)
-    print(f"[ASCAN] nearest pos: {pos}")
     if pos is None:
         return None
 
     offset = index.positions.get(pos)
-    print(f"[ASCAN] offset: {offset}, encoding: {index.encoding}")
     if offset is None:
         return None
 

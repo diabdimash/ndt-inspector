@@ -6,7 +6,7 @@ Reads UT scan CSV/Excel files and extracts:
   - Row labels (axial positions from the first column)
   - Column labels (circumferential positions from the header row)
 
-Supported formats: .csv, .xlsx, .xls
+Supported formats: .csv, .xlsx (legacy .xls is rejected with a clear error)
 """
 
 import os
@@ -154,7 +154,14 @@ def _extract_labels_and_data(
         grid_data.pop()
         if row_labels:
             row_labels.pop()
-            
+
+    # Pad short rows so readings missing at the end of a row count as empty
+    # cells instead of silently shrinking the grid.
+    ncols = max([len(col_labels)] + [len(r) for r in grid_data]) if grid_data else 0
+    for r in grid_data:
+        if len(r) < ncols:
+            r.extend([None] * (ncols - len(r)))
+
     return grid_data, row_labels, col_labels
 
 
@@ -315,8 +322,16 @@ def parse_file(filepath: str) -> GridFile:
 
     if ext == ".csv":
         raw_rows, error = _parse_csv_raw(filepath)
-    elif ext in (".xlsx", ".xls"):
+    elif ext in (".xlsx", ".xlsm"):
         raw_rows, error = _parse_excel_raw(filepath)
+    elif ext == ".xls":
+        # openpyxl cannot read the legacy binary format
+        return GridFile(
+            filename=path.name, filepath=filepath,
+            grid_data=[], rows=0, cols=0,
+            file_size_kb=file_size_kb,
+            error="Legacy .xls is not supported, save the file as .xlsx or .csv",
+        )
     else:
         return GridFile(
             filename=path.name, filepath=filepath,

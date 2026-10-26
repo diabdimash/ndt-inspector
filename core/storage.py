@@ -14,12 +14,29 @@ Location: platform-appropriate app data directory.
 import gzip
 import json
 import os
+import logging
 import sqlite3
 import sys
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
+
+log = logging.getLogger(__name__)
+
+# Cached per-file stats columns, in the order they are written.
+_STATS_COLUMNS = (
+    "quality_pct", "total_cells", "valid_cells", "empty_or_zero",
+    "negative_values", "above_threshold", "below_minimum", "below_min_real",
+    "below_80", "below_60", "below_40", "total_filtered",
+    "min_value", "max_value", "mean_value", "status",
+)
+_STATS_DEFAULTS = {"status": "fail", "min_value": None, "max_value": None, "mean_value": None}
+
+
+def _stats_values(stats: Dict) -> list:
+    return [stats.get(c, _STATS_DEFAULTS.get(c, 0)) for c in _STATS_COLUMNS]
 
 
 # ── Data directory ───────────────────────────────────────────────────────────
@@ -44,23 +61,30 @@ def get_db_path() -> Path:
 
 # ── Database connection ──────────────────────────────────────────────────────
 
-_DB_PATH: Optional[Path] = None
-_CONN: Optional[sqlite3.Connection] = None
+# One connection per thread: heavy work (uploads, recalculation, exports)
+# runs in worker threads, and sqlite3 connections must not be shared
+# across threads.
+_LOCAL = threading.local()
+_SCHEMA_LOCK = threading.Lock()
+_SCHEMA_READY: set = set()
 
 
 def _get_conn() -> sqlite3.Connection:
-    """Get or create a module-level connection with WAL mode."""
-    global _DB_PATH, _CONN
+    """Get or create this thread's connection (WAL mode)."""
     db_path = get_db_path()
-    if _CONN is None or _DB_PATH != db_path:
-        _DB_PATH = db_path
-        _CONN = sqlite3.connect(str(db_path), timeout=10)
-        _CONN.row_factory = sqlite3.Row
-        _CONN.execute("PRAGMA journal_mode=WAL")      # safe concurrent reads
-        _CONN.execute("PRAGMA synchronous=NORMAL")     # good perf, safe enough
-        _CONN.execute("PRAGMA foreign_keys=ON")
-        _init_schema(_CONN)
-    return _CONN
+    conn = getattr(_LOCAL, "conn", None)
+    if conn is None or getattr(_LOCAL, "path", None) != db_path:
+        conn = sqlite3.connect(str(db_path), timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")      # safe concurrent reads
+        conn.execute("PRAGMA synchronous=NORMAL")     # good perf, safe enough
+        conn.execute("PRAGMA foreign_keys=ON")
+        with _SCHEMA_LOCK:
+            if db_path not in _SCHEMA_READY:
+                _init_schema(conn)
+                _SCHEMA_READY.add(db_path)
+        _LOCAL.conn, _LOCAL.path = conn, db_path
+    return conn
 
 
 def _init_schema(conn: sqlite3.Connection):
@@ -147,6 +171,7 @@ def _migrate_add_stats_columns(conn: sqlite3.Connection):
             ("negative_values", "INTEGER NOT NULL DEFAULT 0"),
             ("above_threshold", "INTEGER NOT NULL DEFAULT 0"),
             ("below_minimum",   "INTEGER NOT NULL DEFAULT 0"),
+            ("below_min_real",  "INTEGER NOT NULL DEFAULT 0"),
             ("below_80",        "INTEGER NOT NULL DEFAULT 0"),
             ("below_60",        "INTEGER NOT NULL DEFAULT 0"),
             ("below_40",        "INTEGER NOT NULL DEFAULT 0"),
@@ -160,8 +185,8 @@ def _migrate_add_stats_columns(conn: sqlite3.Connection):
             if col_name not in existing:
                 conn.execute(f"ALTER TABLE files ADD COLUMN {col_name} {col_def}")
         conn.commit()
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("Stats column migration failed: %s", e)
 
 
 def _migrate_add_ascan_columns(conn: sqlite3.Connection):
@@ -172,8 +197,8 @@ def _migrate_add_ascan_columns(conn: sqlite3.Connection):
         if "ascan_path" not in existing:
             conn.execute("ALTER TABLE files ADD COLUMN ascan_path TEXT NOT NULL DEFAULT ''")
             conn.commit()
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("A-scan column migration failed: %s", e)
 
 
 # ── Compression helpers ──────────────────────────────────────────────────────
@@ -301,28 +326,18 @@ def add_file(session_id: str, filename: str, grid_data: List[List[Any]],
     blob = _compress_grid(grid_data)
     now = datetime.now().isoformat()
 
-    s = stats or {}
+    columns = (
+        "session_id", "filename", "manufacturer", "pipe_type", "joint_type",
+        "nominal_in", "minimum_mm", "rows", "cols", "file_size_kb",
+        "row_labels", "col_labels", "grid_blob",
+    ) + _STATS_COLUMNS + ("created_at",)
+    vals = [session_id, filename, manufacturer, pipe_type, joint_type,
+            nominal_in, minimum_mm, rows, cols, file_size_kb,
+            json.dumps(row_labels), json.dumps(col_labels), blob,
+            *_stats_values(stats or {}), now]
     cur = conn.execute(
-        "INSERT INTO files "
-        "(session_id, filename, manufacturer, pipe_type, joint_type, "
-        " nominal_in, minimum_mm, rows, cols, file_size_kb, "
-        " row_labels, col_labels, grid_blob, "
-        " quality_pct, total_cells, valid_cells, empty_or_zero, "
-        " negative_values, above_threshold, below_minimum, "
-        " below_80, below_60, below_40, total_filtered, "
-        " min_value, max_value, mean_value, status, created_at) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (session_id, filename, manufacturer, pipe_type, joint_type,
-         nominal_in, minimum_mm, rows, cols, file_size_kb,
-         json.dumps(row_labels), json.dumps(col_labels), blob,
-         s.get("quality_pct", 0), s.get("total_cells", 0),
-         s.get("valid_cells", 0), s.get("empty_or_zero", 0),
-         s.get("negative_values", 0), s.get("above_threshold", 0),
-         s.get("below_minimum", 0), s.get("below_80", 0),
-         s.get("below_60", 0), s.get("below_40", 0),
-         s.get("total_filtered", 0), s.get("min_value"),
-         s.get("max_value"), s.get("mean_value"),
-         s.get("status", "fail"), now),
+        f"INSERT INTO files ({', '.join(columns)}) VALUES ({','.join('?' * len(columns))})",
+        vals,
     )
     conn.execute("UPDATE sessions SET updated_at=? WHERE id=?",
                  (now, session_id))
@@ -334,20 +349,8 @@ def update_file_stats(file_id: int, stats: Dict):
     """Update cached stats for a file after recalculation."""
     conn = _get_conn()
     conn.execute(
-        "UPDATE files SET "
-        "quality_pct=?, total_cells=?, valid_cells=?, empty_or_zero=?, "
-        "negative_values=?, above_threshold=?, below_minimum=?, "
-        "below_80=?, below_60=?, below_40=?, total_filtered=?, "
-        "min_value=?, max_value=?, mean_value=?, status=? "
-        "WHERE id=?",
-        (stats.get("quality_pct", 0), stats.get("total_cells", 0),
-         stats.get("valid_cells", 0), stats.get("empty_or_zero", 0),
-         stats.get("negative_values", 0), stats.get("above_threshold", 0),
-         stats.get("below_minimum", 0), stats.get("below_80", 0),
-         stats.get("below_60", 0), stats.get("below_40", 0),
-         stats.get("total_filtered", 0), stats.get("min_value"),
-         stats.get("max_value"), stats.get("mean_value"),
-         stats.get("status", "fail"), file_id),
+        f"UPDATE files SET {', '.join(c + '=?' for c in _STATS_COLUMNS)} WHERE id=?",
+        [*_stats_values(stats), file_id],
     )
     conn.commit()
 
@@ -432,15 +435,13 @@ def load_session_meta(session_id: str) -> List[Dict]:
         "SELECT id, filename, manufacturer, pipe_type, joint_type, "
         "nominal_in, minimum_mm, rows, cols, file_size_kb, "
         "row_labels, col_labels, ascan_path, "
-        "quality_pct, total_cells, valid_cells, empty_or_zero, "
-        "negative_values, above_threshold, below_minimum, "
-        "below_80, below_60, below_40, total_filtered, "
-        "min_value, max_value, mean_value, status "
-        "FROM files WHERE session_id=? ORDER BY created_at",
+        f"{', '.join(_STATS_COLUMNS)} "
+        "FROM files WHERE session_id=? ORDER BY created_at, id",
         (session_id,),
     ).fetchall()
-    return [
-        {
+    result = []
+    for r in rows:
+        d = {
             "file_id":         r["id"],
             "filename":        r["filename"],
             "manufacturer":    r["manufacturer"],
@@ -453,25 +454,11 @@ def load_session_meta(session_id: str) -> List[Dict]:
             "file_size_kb":    r["file_size_kb"],
             "row_labels":      json.loads(r["row_labels"]),
             "col_labels":      json.loads(r["col_labels"]),
-            "ascan_path":      r["ascan_path"] if "ascan_path" in r.keys() else "",
-            "quality_pct":     r["quality_pct"],
-            "total_cells":     r["total_cells"],
-            "valid_cells":     r["valid_cells"],
-            "empty_or_zero":   r["empty_or_zero"],
-            "negative_values": r["negative_values"],
-            "above_threshold": r["above_threshold"],
-            "below_minimum":   r["below_minimum"],
-            "below_80":        r["below_80"],
-            "below_60":        r["below_60"],
-            "below_40":        r["below_40"],
-            "total_filtered":  r["total_filtered"],
-            "min_value":       r["min_value"],
-            "max_value":       r["max_value"],
-            "mean_value":      r["mean_value"],
-            "status":          r["status"],
+            "ascan_path":      r["ascan_path"] or "",
         }
-        for r in rows
-    ]
+        d.update({c: r[c] for c in _STATS_COLUMNS})
+        result.append(d)
+    return result
 
 
 def load_file_grid(file_id: int) -> Optional[Dict]:
@@ -580,7 +567,7 @@ def migrate_json_sessions():
             jp.rename(jp.with_suffix(".json.migrated"))
 
         except Exception as e:
-            print(f"Migration warning: {jp.name}: {e}")
+            log.warning("Migration warning: %s: %s", jp.name, e)
             continue
 
     return imported
@@ -655,6 +642,16 @@ def get_cell_reviews(file_id: int) -> Dict[Tuple[int, int], Dict]:
         }
         for r in rows
     }
+
+
+def get_confirmed_real(file_id: int) -> set:
+    """(row_idx, col_idx) of every cell reviewed as a real reading."""
+    conn = _get_conn()
+    rows = conn.execute(
+        "SELECT row_idx, col_idx FROM cell_reviews WHERE file_id=? AND is_real=1",
+        (file_id,),
+    ).fetchall()
+    return {(r["row_idx"], r["col_idx"]) for r in rows}
 
 
 def delete_cell_review(file_id: int, row_idx: int, col_idx: int):

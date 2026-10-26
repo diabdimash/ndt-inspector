@@ -8,9 +8,12 @@ and supports user-defined custom manufacturers saved to disk.
 
 import json
 import copy
+import logging
 from pathlib import Path
 from typing import Dict, List, Optional
 import re
+
+log = logging.getLogger(__name__)
 
 
 # ── Built-in defaults ────────────────────────────────────────────────────────
@@ -63,29 +66,37 @@ PIPE_TYPE_CODES = {
     "Booster Line":    "BR",
 }
 
-# Filename patterns for auto-detection (checked case-insensitively)
+# Filename tokens for auto-detection (matched as whole words, case-insensitively).
+# "Riser" is deliberately absent: every joint is a riser joint, so it says
+# nothing about the line type.
 _PIPE_TYPE_PATTERNS = {
-    "Main Tube":       ["MT", "Main", "Tube", "MainTube", "Slick", "Buoyant"],
+    "Main Tube":       ["MT", "Main", "Tube", "MainTube", "Slick", "Buoyant", "Buo"],
     "Choke/Kill Line": ["CK", "KL", "Choke", "Kill", "ChokeKill"],
-    "Booster Line":    ["BR", "BL", "Booster", "Riser"],
+    "Booster Line":    ["BR", "BL", "Booster"],
 }
 
 
 # ── Persistence ──────────────────────────────────────────────────────────────
 
-def _presets_path() -> Path:
+def _legacy_presets_path() -> Path:
     return Path.home() / ".ndt_inspector" / "presets.json"
+
+
+def _presets_path() -> Path:
+    # Lives next to the database so all app data is in one place.
+    from core.storage import get_data_dir
+    return get_data_dir() / "presets.json"
 
 
 def load_presets() -> Dict:
     """Load presets from disk, falling back to built-in defaults (deep copy)."""
-    path = _presets_path()
-    if path.exists():
-        try:
-            with open(path, "r") as f:
-                return json.load(f)
-        except Exception:
-            pass
+    for path in (_presets_path(), _legacy_presets_path()):
+        if path.exists():
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception as e:
+                log.warning("Could not read presets %s: %s", path, e)
     return copy.deepcopy(_DEFAULT_PRESETS)
 
 
@@ -93,7 +104,7 @@ def save_presets(presets: Dict) -> None:
     """Persist presets to disk."""
     path = _presets_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(presets, f, indent=2)
 
 
@@ -130,22 +141,48 @@ def get_nominal(
 
 # ── Auto-detection ───────────────────────────────────────────────────────────
 
+def _filename_tokens(filename: str) -> List[str]:
+    """
+    Split a filename stem into upper-case word tokens.
+
+    "Joint12_BR-lock.csv" → JOINT, 12, BR, LOCK
+    "MainTubeJoint7"      → MAINTUBEJOINT, MAIN, TUBE, JOINT, 7
+    Whole alphabetic runs are kept alongside their camelCase parts so that
+    patterns like "MainTube" still match.
+    """
+    stem = Path(filename).stem
+    tokens: List[str] = []
+    for run in re.findall(r"[A-Za-z]+|\d+", stem):
+        tokens.append(run.upper())
+        parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", run)
+        if len(parts) > 1:
+            tokens.extend(p.upper() for p in parts)
+    return tokens
+
+
 def detect_pipe_type(filename: str) -> Optional[str]:
-    """Detect pipe type from filename using pattern matching."""
-    upper = filename.upper()
-    for pipe_type, patterns in _PIPE_TYPE_PATTERNS.items():
-        for pattern in patterns:
-            if re.search(rf"[_\-.\s]?{pattern.upper()}[_\-.\s]?", upper):
-                return pipe_type
+    """Detect pipe type from whole-word tokens in the filename.
+
+    The first token (left to right) that names a pipe type wins, so
+    "BR_CHECK_01" is a Booster Line even though "CHECK" contains "CK".
+    """
+    lookup = {
+        p.upper(): pipe_type
+        for pipe_type, patterns in _PIPE_TYPE_PATTERNS.items()
+        for p in patterns
+    }
+    for tok in _filename_tokens(filename):
+        if tok in lookup:
+            return lookup[tok]
     return None
 
 
 def detect_joint_type(filename: str) -> Optional[str]:
     """Detect joint type from filename (Main Tube only)."""
-    upper = filename.upper()
-    if "BUOYANT" in upper or "BUO" in upper:
+    tokens = _filename_tokens(filename)
+    if any(t.startswith("BUO") for t in tokens):
         return "Buoyant"
-    if "SLICK" in upper:
+    if "SLICK" in tokens:
         return "Slick"
     return None
 

@@ -1,15 +1,16 @@
 """Data models and state management for NDT Inspector."""
 
 from typing import List, Dict, Optional, Any
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from core import CleanlinessStats, calculate_stats_fast, GridFile
+from core import CleanlinessStats, calculate_cleanliness, calculate_stats_fast, GridFile
+from core.cleanliness import MM_PER_INCH
 from core.presets import (
     load_presets, get_manufacturers, PIPE_TYPE_CODES,
 )
 from core.storage import (
     get_session, load_session_meta, load_file_grid,
-    update_file_stats,
+    update_file_stats, get_confirmed_real, get_cell_reviews,
 )
 
 
@@ -19,7 +20,8 @@ def stats_to_dict(s: CleanlinessStats) -> Dict:
         "quality_pct": s.quality_pct, "total_cells": s.total_cells,
         "valid_cells": s.valid_cells, "empty_or_zero": s.empty_or_zero,
         "negative_values": s.negative_values, "above_threshold": s.above_threshold,
-        "below_minimum": s.below_minimum, "below_80": s.below_80_nominal,
+        "below_minimum": s.below_minimum, "below_min_real": s.below_min_real,
+        "below_80": s.below_80_nominal,
         "below_60": s.below_60_nominal, "below_40": s.below_40_nominal,
         "total_filtered": s.total_filtered,
         "min_value": s.min_value, "max_value": s.max_value,
@@ -29,13 +31,18 @@ def stats_to_dict(s: CleanlinessStats) -> Dict:
 
 def stats_from_db(d: Dict) -> CleanlinessStats:
     """Build a lightweight CleanlinessStats from DB row (no CellLocation lists)."""
+    nominal_mm = (d.get("nominal_in") or 0) * MM_PER_INCH
+    minimum_mm = d.get("minimum_mm") or 0
     return CleanlinessStats(
+        total_rows=d.get("rows", 0),
+        total_cols=d.get("cols", 0),
         total_cells=d.get("total_cells", 0),
         valid_cells=d.get("valid_cells", 0),
         empty_or_zero=d.get("empty_or_zero", 0),
         negative_values=d.get("negative_values", 0),
         above_threshold=d.get("above_threshold", 0),
         below_minimum=d.get("below_minimum", 0),
+        below_min_real=d.get("below_min_real", 0) or 0,
         below_80_nominal=d.get("below_80", 0),
         below_60_nominal=d.get("below_60", 0),
         below_40_nominal=d.get("below_40", 0),
@@ -44,8 +51,14 @@ def stats_from_db(d: Dict) -> CleanlinessStats:
         min_value=d.get("min_value"),
         max_value=d.get("max_value"),
         mean_value=d.get("mean_value"),
-        has_nominal=True,
+        nominal_mm=nominal_mm if nominal_mm > 0 else None,
+        minimum_mm=minimum_mm if minimum_mm > 0 else None,
+        has_nominal=nominal_mm > 0,
+        has_minimum=minimum_mm > 0,
     )
+
+
+_REVIEW_LABELS = {True: "Real", False: "Not real"}
 
 
 @dataclass
@@ -62,15 +75,36 @@ class FileAnalysis:
     selected: bool = False
     file_id: Optional[int] = None
 
-    def recalculate(self):
+    @property
+    def nominal_mm(self) -> float:
+        return self.nominal_in * MM_PER_INCH
+
+    def confirmed_real(self) -> set:
+        return get_confirmed_real(self.file_id) if self.file_id else set()
+
+    def recalculate(self, detailed: bool = False):
+        """Recompute stats from the grid, honouring Real/Not-real reviews.
+
+        detailed=True also builds the cell-level lists used by the detail
+        dialog and cell exports.
+        """
         if not self.grid_file:
             return
-        nominal_mm = self.nominal_in * 25.4
         min_mm = self.minimum_mm if self.minimum_mm > 0 else None
-        self.stats = calculate_stats_fast(self.grid_file.grid_data, nominal_mm, min_mm)
+        real = self.confirmed_real()
+        if detailed:
+            self.stats = calculate_cleanliness(
+                self.grid_file.grid_data, self.nominal_mm, min_mm,
+                self.grid_file.row_labels, self.grid_file.col_labels,
+                confirmed_real=real,
+            )
+        else:
+            self.stats = calculate_stats_fast(
+                self.grid_file.grid_data, self.nominal_mm, min_mm, confirmed_real=real,
+            )
 
-    def recalculate_and_persist(self):
-        self.recalculate()
+    def recalculate_and_persist(self, detailed: bool = False):
+        self.recalculate(detailed=detailed)
         if self.stats and self.file_id:
             update_file_stats(self.file_id, stats_to_dict(self.stats))
 
@@ -100,7 +134,7 @@ class FileAnalysis:
             "filename": self.filename, "grid_size": grid_size,
             "pipe_type": PIPE_TYPE_CODES.get(self.pipe_type, self.pipe_type),
             "nominal_in": self.nominal_in,
-            "nominal_mm": round(self.nominal_in * 25.4, 3),
+            "nominal_mm": round(self.nominal_mm, 3),
             "quality_pct": s.quality_pct if s else 0,
             "status": s.status if s else "fail",
             "total_cells": s.total_cells if s else 0,
@@ -110,10 +144,12 @@ class FileAnalysis:
             "negative_count": s.negative_values if s else 0,
             "above_threshold_count": s.above_threshold if s else 0,
             "below_minimum_count": s.below_minimum if s else 0,
+            "below_min_real_count": s.below_min_real if s else 0,
             "empty_pct": s.empty_or_zero_pct if s else 0,
             "negative_pct": s.negative_values_pct if s else 0,
             "above_threshold_pct": s.above_threshold_pct if s else 0,
             "below_minimum_pct": s.below_minimum_pct if s else 0,
+            "below_min_real_pct": s.below_min_real_pct if s else 0,
             "threshold_mm": s.upper_threshold_mm if s else None,
             "minimum_mm_used": self.minimum_mm if self.minimum_mm > 0 else None,
             "min_value": s.min_value if s else None,
@@ -121,13 +157,20 @@ class FileAnalysis:
             "mean_value": s.mean_value if s else None,
         }
         if include_cells and s:
-            cells = s.problem_cells
             if cell_filter == "below_min":
-                cells = [c for c in cells if c.issue == "below_min"]
-            d["problem_cells"] = [
-                {"row": c.row_pos, "col": c.col_pos, "value": c.value, "issue": c.issue}
-                for c in cells
-            ]
+                # Every below-min cell, with its review outcome
+                reviews = get_cell_reviews(self.file_id) if self.file_id else {}
+                cells = s.below_min_cells
+            else:
+                reviews = {}
+                cells = s.problem_cells
+            d["problem_cells"] = []
+            for c in cells:
+                rev = reviews.get((c.row_idx, c.col_idx))
+                d["problem_cells"].append({
+                    "row": c.row_pos, "col": c.col_pos, "value": c.value, "issue": c.issue,
+                    "review": _REVIEW_LABELS[rev["is_real"]] if rev else "",
+                })
         return d
 
     @property
