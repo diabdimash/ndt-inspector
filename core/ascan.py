@@ -116,84 +116,12 @@ def _parse_header_line(line: str, header: AScanHeader):
 
 # ── Indexing ────────────────────────────────────────────────────────────────
 
-# def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
-#     path = Path(filepath)
-#     if not path.exists() or not path.is_file():
-#         print(f"[ASCAN-INDEX] File not found: {filepath}")
-#         return None
-
-#     idx = AScanIndex(filepath=str(path))
-#     header = AScanHeader()
-
-#     # Detect encoding (Windows UT tools often use UTF-16 or BOM)
-#     try:
-#         with open(path, "rb") as fb:
-#             bom = fb.read(4)
-#         if bom[:2] == b'\xff\xfe':
-#             enc = 'utf-16-le'
-#         elif bom[:2] == b'\xfe\xff':
-#             enc = 'utf-16-be'
-#         elif bom[:3] == b'\xef\xbb\xbf':
-#             enc = 'utf-8-sig'
-#         elif b'\x00' in bom:
-#             # No BOM but null bytes present → likely UTF-16-LE
-#             enc = 'utf-16-le'
-#         else:
-#             enc = 'utf-8'
-#         print(f"[ASCAN-INDEX] Detected encoding: {enc}")
-#     except Exception:
-#         enc = 'utf-8'
-
-#     try:
-#         with open(path, "r", encoding=enc, errors="replace") as f:
-#             line_count = 0
-#             while True:
-#                 offset = f.tell()
-#                 line = f.readline()
-#                 if not line:
-#                     break
-#                 line_count += 1
-#                 stripped = line.strip()
-#                 if not stripped:
-#                     continue
-
-#                 # Always try header fields (no state machine)
-#                 _parse_header_line(stripped, header)
-
-#                 # Always look for position markers
-#                 m = _RE_POSITION.search(stripped)
-#                 if m:
-#                     x = float(m.group(1))
-#                     y = float(m.group(2))
-#                     idx.positions[(x, y)] = offset
-
-#                 # Debug: print first 5 lines to verify encoding
-#                 if line_count <= 5:
-#                     print(f"[ASCAN-INDEX] Line {line_count}: {repr(stripped[:80])}")
-
-#         idx.header = header
-#         idx.encoding = enc
-#         print(f"[ASCAN-INDEX] Done: {line_count} lines, {idx.count} positions")
-#         print(f"[ASCAN-INDEX] Header: gate_start={header.gate_start_ns}, gate_width={header.gate_width_ns}, vel={header.velocity_mps}")
-#         return idx
-
-#     except Exception as e:
-#         print(f"[ASCAN-INDEX] Error: {e}")
-#         import traceback
-#         traceback.print_exc()
-#         return None
-
 
 def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
     path = Path(filepath)
     if not path.exists() or not path.is_file():
         print(f"[ASCAN-INDEX] File not found: {filepath}")
         return None
-
-    # # Try cache first
-    # cached = _load_cache(filepath)
-    # if cached is not None:
-    #     return cached
 
     idx = AScanIndex(filepath=str(path))
     header = AScanHeader()
@@ -292,7 +220,6 @@ def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
         idx.header = header
         idx.encoding = enc
         print(f"[ASCAN-INDEX] Done: {idx.count} positions in {elapsed:.1f}s")
-        # _save_cache(idx)
         return idx
 
     except Exception as e:
@@ -300,59 +227,6 @@ def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
         import traceback
         traceback.print_exc()
         return None
-
-# def read_ascan(filepath: str, offset: int, header: AScanHeader, encoding: str = "utf-8") -> Optional[AScanData]:
-#     """
-#     Read a single A-scan from a file at the given byte offset.
-
-#     Seeks to offset, reads the position line, then reads amplitude rows
-#     until the next comment/position block or EOF.
-#     """
-#     try:
-#         with open(filepath, "r", encoding=encoding, errors="replace") as f:
-#             f.seek(offset)
-#             pos_line = f.readline().strip()
-
-#             m = _RE_POSITION.search(pos_line)
-#             if not m:
-#                 return None
-#             x = float(m.group(1))
-#             y = float(m.group(2))
-
-#             amplitudes = []
-#             while True:
-#                 line = f.readline()
-#                 if not line:
-#                     break
-#                 stripped = line.strip()
-#                 if not stripped:
-#                     continue
-#                 # Stop at next position header or comment block
-#                 if stripped.startswith("//") or stripped.startswith("/*"):
-#                     break
-#                 if _RE_POSITION.search(stripped):
-#                     break
-
-#                 # Parse comma-separated amplitude values
-#                 try:
-#                     vals = [float(v.strip()) for v in stripped.split(",") if v.strip()]
-#                     amplitudes.extend(vals)
-#                 except ValueError:
-#                     continue
-
-#             if not amplitudes:
-#                 return None
-
-#             return AScanData(
-#                 x_pos=x, y_pos=y,
-#                 amplitudes=amplitudes,
-#                 header=header,
-#             )
-
-#     except Exception as e:
-#         print(f"[ascan] Error reading at offset {offset}: {e}")
-#         return None
-
 
 
 def read_ascan(filepath: str, offset: int, header: AScanHeader, encoding: str = "utf-8") -> Optional[AScanData]:

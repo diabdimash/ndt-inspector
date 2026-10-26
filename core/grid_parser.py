@@ -162,38 +162,6 @@ def _extract_labels_and_data(
 # CSV parser
 # ---------------------------------------------------------------------------
 
-# def _parse_csv_raw(filepath: str) -> Tuple[List[List[Any]], Optional[str]]:
-#     """Read a CSV into raw rows of mixed str/float/None."""
-#     try:
-#         with open(filepath, "r", encoding="utf-8-sig") as f:
-#             sample = f.read(8192)
-#             f.seek(0)
-#             try:
-#                 dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
-#             except csv.Error:
-#                 dialect = csv.excel
-
-#             rows: List[List[Any]] = []
-#             for raw_row in csv.reader(f, dialect):
-#                 if not raw_row or all(c.strip() == "" for c in raw_row):
-#                     continue
-#                 parsed = []
-#                 for cell in raw_row:
-#                     cell = cell.strip()
-#                     if cell == "":
-#                         parsed.append(None)
-#                     else:
-#                         fv = _to_float_safe(cell)
-#                         parsed.append(fv if fv is not None else cell)
-#                 rows.append(parsed)
-
-#         if not rows:
-#             return [], "File is empty or contains no valid data"
-#         return rows, None
-
-#     except Exception as e:
-#         return [], f"Failed to parse CSV: {e}"
-
 
 def _strip_mm(s: str) -> str:
     """Remove 'mm' suffix and strip whitespace from position labels."""

@@ -1,15 +1,15 @@
-# # """
-# SQLite-based storage for NDT Inspector.
+"""
+SQLite-based storage for NDT Inspector.
 
-# Single database file stores:
-#   - sessions table: lightweight metadata (instant listing)
-#   - files table: per-file config + gzip-compressed grid data
+Single database file stores:
+  - sessions table: lightweight metadata (instant listing)
+  - files table: per-file config + gzip-compressed grid data
 
-# Location: platform-appropriate app data directory.
-#   Windows:  %APPDATA%\\NDTInspector\\data.db
-#   macOS:    ~/Library/Application Support/NDTInspector/data.db
-#   Linux:    ~/.local/share/ndt_inspector/data.db
-# """
+Location: platform-appropriate app data directory.
+  Windows:  %APPDATA%\\NDTInspector\\data.db
+  macOS:    ~/Library/Application Support/NDTInspector/data.db
+  Linux:    ~/.local/share/ndt_inspector/data.db
+"""
 
 import gzip
 import json
