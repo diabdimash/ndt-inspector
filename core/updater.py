@@ -204,7 +204,9 @@ def download_update(
         zip_path.unlink(missing_ok=True)
         raise UpdateError("Downloaded file is damaged (size or checksum mismatch)")
 
-    stage = work / f"stage-{info.version}"
+    # Kept short: the bundle's deepest files are ~110 characters below this
+    # folder and Windows paths are limited to 260 characters.
+    stage = work / f"v{info.version}"
     try:
         with zipfile.ZipFile(zip_path) as zf:
             for name in zf.namelist():  # refuse paths that escape the folder

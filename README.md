@@ -45,6 +45,59 @@ C++*. Every build finishes by running the packaged exe with `--selftest`
 (parse a sample, write an Excel and a PDF report), so a bundle with missing
 modules fails the build instead of failing in the field.
 
+## Releases and automatic updates
+
+Source stays in this private repo. Only the compiled build is published, to
+the public releases-only repo
+[`diabdimash/ndt-inspector-releases`](https://github.com/diabdimash/ndt-inspector-releases).
+Installed apps check it at start-up (and every 6 hours), show a banner when a
+newer version exists, and update themselves on **Install & restart**.
+
+**Publishing a release**
+
+1. Bump `version.py` (e.g. `2.2.0`) and commit.
+2. `git tag -a v2.2.0 -m "One-line summary users see in the banner"`
+3. `git push origin main v2.2.0`
+
+The *Release* GitHub Action then runs the tests, builds with Cython, runs the
+self-test, packages `NDT-Inspector-2.2.0-win64.zip`, signs `latest.json` and
+publishes both to the releases repo.
+
+**How an update is applied**
+
+The app downloads the zip, checks its size and SHA-256 (both inside the
+signed manifest), and unpacks it under `%APPDATA%\NDTInspector\updates`.
+A small script then waits for the app to exit, backs up the exe and
+`_internal` folder, copies the new build in, rolls back if anything fails,
+and starts the app again. The whole build is replaced every time, because
+compiled `.pyd` modules only work with the Python they were built with. Data
+in `%APPDATA%\NDTInspector` (sessions, reviews, presets) is never touched.
+The script logs to `%APPDATA%\NDTInspector\updates\update.log`.
+
+Install the app in a short path, such as `C:\NDT Inspector` or a folder under
+Documents. Windows limits paths to 260 characters, and the bundle's deepest
+files sit about 110 characters below the app folder. A too-deep folder
+stops the app from starting at all.
+
+**Signing key.** Manifests are signed with Ed25519. The public key is
+compiled into the app (`core/update_config.py`). The private key is the
+`NDT_UPDATE_SIGNING_KEY` Actions secret (created by
+`tools/make_signing_key.py`). Keep a backup of it. Without it, no installed
+copy will accept a new release.
+
+**Other sources.** Set `NDT_UPDATE_MANIFEST` to a URL or to a `latest.json`
+on a network share to use a different update source. Make that `latest.json`
+with `python release.py --sign --url-base ""` so the zip is found next to it.
+Copies in a folder the user cannot write to (e.g. `Program Files`) are told
+to download the update manually instead.
+
+**One-time setup** (Settings → Secrets and variables → Actions in this repo):
+
+| Secret | Value |
+|---|---|
+| `NDT_UPDATE_SIGNING_KEY` | contents of the private key file |
+| `RELEASES_REPO_TOKEN` | fine-grained token, *Contents: read and write* on the releases repo only |
+
 ## Layout
 
 | Path | Purpose |
@@ -58,13 +111,12 @@ modules fails the build instead of failing in the field.
 | `views/` | NiceGUI pages and dialogs |
 | `export/` | Excel and PDF reports |
 | `build.py` | Cython + PyInstaller build with self-test |
+| `core/updater.py` | Update check, signed manifest, download, swap |
+| `views/updates.py` | Update banner and install dialog |
+| `release.py` | Zip + signed `latest.json` for a release |
+| `version.py` | The app version (single source) |
 
 ## Things to verify with real data
 
-* The bundled `samples/sample_BR_issues.csv` (~25.4 mm wall) and
-  `samples/sample_CK.csv` (~15.8 mm) do not match the MR-6 presets for those
-  lines (Booster 0.5″ = 12.7 mm, Choke/Kill 1.0″ = 25.4 mm). With the presets
-  the Booster sample scores 0 % because every cell is "above 120 % of nominal".
-  Either the samples or the preset values need checking.
 * A-scan lookup maps a grid cell's **row label to the A-scan Y position** and
   its **column label to X**. Confirm this matches your instrument's axes.
