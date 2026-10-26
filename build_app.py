@@ -57,7 +57,21 @@ def hidden_imports() -> list[str]:
 
 
 def clean():
-    for d in [ROOT / "build", ROOT / "dist", STAGING_DIR]:
+    # A running copy of the app locks files in dist. Renaming the folder
+    # fails as a whole in that case, so nothing is deleted half way.
+    dist = ROOT / "dist"
+    if dist.exists():
+        old = ROOT / "dist.old"
+        if old.exists():
+            shutil.rmtree(old)
+        try:
+            dist.rename(old)
+        except OSError:
+            print("[clean] ERROR: dist is in use. Close NDT Inspector (and any window "
+                  "open in dist), then build again. Nothing was deleted.")
+            sys.exit(1)
+        shutil.rmtree(old)
+    for d in [ROOT / "build", STAGING_DIR]:
         if d.exists():
             shutil.rmtree(d)
     for f in ROOT.glob("*.spec"):
