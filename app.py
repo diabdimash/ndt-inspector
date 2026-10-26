@@ -34,7 +34,7 @@ def create_page():
         if state.files:
             state.view = "inspector"
 
-    ui.html(CUSTOM_CSS)
+    ui.add_head_html(CUSTOM_CSS)  # trusted stylesheet, kept out of the sanitised body
 
     @ui.refreshable
     def body():

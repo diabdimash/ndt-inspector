@@ -99,13 +99,13 @@ def show_upload_dialog(state, body_refresh):
             ), None
 
         async def _on_upload(e: events.UploadEventArguments):
-            fname = e.name
+            fname = e.file.name
             entry = [fname, "pending", "processing…"]
             upload_log.append(entry)
             log_area.refresh()
             sid = state.session_id
             try:
-                content = e.content.read()
+                content = await e.file.read()
                 fa, err = await asyncio.to_thread(
                     _process, fname, content, sid, state.manufacturer, state.presets,
                 )
