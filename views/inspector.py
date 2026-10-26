@@ -8,7 +8,7 @@ from pathlib import Path
 
 from nicegui import ui
 
-from ui_common import notify, badge, qcolor, sep, gap, safe_filename
+from ui_common import new_dialog, notify, badge, qcolor, sep, gap, safe_filename
 from core.presets import (
     manufacturer_options, get_pipe_types, get_joint_types,
     get_nominal, PIPE_TYPE_CODES,
@@ -196,7 +196,7 @@ def inspector_view(state, body_refresh):
             def _del_sel():
                 n = state.sel_count
                 if n == 0: notify("Nothing selected", "warning"); return
-                with ui.dialog() as cd, ui.card().style("padding:24px;min-width:340px"):
+                with new_dialog(state.dialog_host) as cd, ui.card().style("padding:24px;min-width:340px"):
                     ui.label("Delete Files").style("font-size:1.25rem;font-weight:600;color:var(--c-text)")
                     ui.label(f"Permanently delete {n} selected file{'s' if n != 1 else ''} "
                              "and their reviews?").style(
@@ -222,7 +222,7 @@ def inspector_view(state, body_refresh):
 
             def _exp_xl():
                 if not state.files: notify("No files", "warning"); return
-                with ui.dialog() as dlg, ui.card().style("padding:20px;min-width:340px"):
+                with new_dialog(state.dialog_host) as dlg, ui.card().style("padding:20px;min-width:340px"):
                     ui.label("Excel Export").style("font-size:1.1rem;font-weight:600;color:var(--c-primary)")
                     gap(6)
                     opt = ui.radio(
@@ -240,18 +240,25 @@ def inspector_view(state, body_refresh):
                             dlg.close()
                             choice = opt.value
                             include_cells = choice != "none"
-                            files = list(state.files)
+                            # Snapshot: same order as the table, and a rename or
+                            # session switch during the export changes nothing
+                            files = state.sorted_files()
+                            session_name = state.session_name
                             notify("Generating Excel…", "info")
                             def _build():
-                                if include_cells:
-                                    for fa in files:
-                                        if fa.ensure_grid() and not (fa.stats and fa.stats.detailed):
-                                            fa.recalculate(detailed=True)
-                                data = [fa.to_export_dict(
-                                    include_cells=include_cells,
-                                    cell_filter=choice if include_cells else None,
-                                ) for fa in files]
-                                return _build_report(export_to_excel, data, state.session_name, ".xlsx")
+                                data = []
+                                for fa in files:
+                                    # Detailed stats go into this export only, so a
+                                    # concurrent edit cannot swap them mid-export
+                                    stats = fa.stats
+                                    if include_cells and not (stats and stats.detailed):
+                                        stats = fa.compute_stats(detailed=True)
+                                    data.append(fa.to_export_dict(
+                                        include_cells=include_cells,
+                                        cell_filter=choice if include_cells else None,
+                                        stats=stats,
+                                    ))
+                                return _build_report(export_to_excel, data, session_name, ".xlsx")
                             try:
                                 content, name = await _busy(xl_btn, _build)
                             except Exception as ex:
@@ -264,7 +271,7 @@ def inspector_view(state, body_refresh):
 
             async def _exp_pdf():
                 if not state.files: notify("No files", "warning"); return
-                data = [fa.to_export_dict() for fa in state.files]
+                data = [fa.to_export_dict() for fa in state.sorted_files()]
                 try:
                     content, name = await _busy(
                         pdf_btn, _build_report, export_to_pdf, data, state.session_name, ".pdf")
@@ -279,7 +286,7 @@ def inspector_view(state, body_refresh):
             sep()
 
             ui.button("Presets", icon="tune",
-                      on_click=lambda: show_presets_dialog(state)).props("outline no-caps size=sm")
+                      on_click=lambda: show_presets_dialog(state, on_close=body_refresh.refresh)).props("outline no-caps size=sm")
 
     gap(8)
 
@@ -287,7 +294,12 @@ def inspector_view(state, body_refresh):
 
 
 def _render_content(state, content_refresh):
-    """Summary line + file table. One refreshable, so they never disagree."""
+    """Summary line + file table.
+
+    The whole area refreshes for sorting, selection and closing the detail
+    dialog; an inline minimum edit refreshes only its own row and the
+    summary, so a value being typed in another row is not thrown away.
+    """
     if not state.files:
         with ui.element("div").classes("card empty-state"):
             ui.icon("upload_file", size="60px").style("color:var(--c-muted)")
@@ -297,22 +309,28 @@ def _render_content(state, content_refresh):
             )
         return
 
-    n = len(state.files)
-    avg_q = sum((f.stats.quality_pct if f.stats else 0) for f in state.files) / n
-    good = sum(1 for f in state.files if f.stats and f.stats.status == "good")
-    warn = sum(1 for f in state.files if f.stats and f.stats.status == "warning")
-    fail_ = n - good - warn
-    sel_txt = f" · <b>{state.sel_count}</b> selected" if state.sel_count else ""
-    ui.html(
-        f'<div style="padding:5px 0;font-size:1.03rem;color:var(--c-muted)">'
-        f'<b>{n}</b> files · '
-        f'Avg <b style="color:{qcolor(avg_q)}">{avg_q:.1f}%</b> · '
-        f'<span style="color:var(--c-good)">✓ {good}</span> · '
-        f'<span style="color:var(--c-warn)">⚠ {warn}</span> · '
-        f'<span style="color:var(--c-fail)">✗ {fail_}</span>'
-        f'{sel_txt}</div>'
-    )
-    _render_table(state, content_refresh)
+    @ui.refreshable
+    def summary():
+        n = len(state.files)
+        if not n:
+            return
+        avg_q = sum((f.stats.quality_pct if f.stats else 0) for f in state.files) / n
+        good = sum(1 for f in state.files if f.stats and f.stats.status == "good")
+        warn = sum(1 for f in state.files if f.stats and f.stats.status == "warning")
+        fail_ = n - good - warn
+        sel_txt = f" · <b>{state.sel_count}</b> selected" if state.sel_count else ""
+        ui.html(
+            f'<div style="padding:5px 0;font-size:1.03rem;color:var(--c-muted)">'
+            f'<b>{n}</b> files · '
+            f'Avg <b style="color:{qcolor(avg_q)}">{avg_q:.1f}%</b> · '
+            f'<span style="color:var(--c-good)">✓ {good}</span> · '
+            f'<span style="color:var(--c-warn)">⚠ {warn}</span> · '
+            f'<span style="color:var(--c-fail)">✗ {fail_}</span>'
+            f'{sel_txt}</div>'
+        )
+
+    summary()
+    _render_table(state, content_refresh, summary)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -320,7 +338,6 @@ def _render_content(state, content_refresh):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 _CS = "font-size:1.03rem;text-align:center"
-_CS_SM = "font-size:.82rem;color:var(--c-muted);text-align:center"
 
 _COLS = (
     "36px 30px "
@@ -364,7 +381,7 @@ def _val_pct_html(val, total, color="", note=""):
     )
 
 
-def _render_table(state, tbl_refresh):
+def _render_table(state, tbl_refresh, summary):
     from views.dialogs import show_detail
 
     files = state.sorted_files()
@@ -398,88 +415,7 @@ def _render_table(state, tbl_refresh):
 
         # ── Body rows ────────────────────────────────────────────────
         for idx, fa in enumerate(files):
-            s = fa.stats
-            q = s.quality_pct if s else 0
-            status = s.status if s else "fail"
-            bg = "#eff6ff" if fa.selected else ("#f8fafc" if idx % 2 else "#fff")
-
-            with ui.element("div").style(
-                f"display:grid;grid-template-columns:{_COLS};{_COL_GAP}"
-                f"align-items:center;padding:2px 10px;min-height:50px;"
-                f"border-bottom:1px solid var(--c-border);background:{bg}"
-            ):
-                def _tog(f=fa):
-                    def cb(e): f.selected = e.value; tbl_refresh.refresh()
-                    return cb
-                ui.checkbox(value=fa.selected, on_change=_tog(fa)).props("dense")
-                ui.label(str(idx + 1)).style("font-size:.9rem;color:var(--c-muted);text-align:center")
-
-                def _det(f=fa):
-                    def go(): show_detail(f, state, on_close=tbl_refresh.refresh)
-                    return go
-                ui.label(fa.filename).style(
-                    "font-size:.95rem;font-weight:500;cursor:pointer;color:var(--c-accent);"
-                    "overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-                ).on("click", _det(fa))
-
-                ui.label(PIPE_TYPE_CODES.get(fa.pipe_type, "?")).style(_CS)
-                ui.label(f'{fa.nominal_in:.3f}"').style(_CS)
-                ui.label(f"{q:.1f}%").style(
-                    f"font-size:1.03rem;font-weight:700;text-align:center;color:{qcolor(q)}"
-                )
-                ui.html(badge(status)).style("text-align:center")
-
-                tot = s.total_cells if s else 0
-                ui.label(f"{tot:,}").style(_CS)
-
-                # Valid, Empty, High, <Min — with percentages
-                valid = s.valid_cells if s else 0
-                ui.html(_val_pct_html(valid, tot))
-                empty = s.empty_or_zero if s else 0
-                ui.html(_val_pct_html(empty, tot))
-                above = s.above_threshold if s else 0
-                ui.html(_val_pct_html(above, tot))
-
-                bm = s.below_minimum if s else 0
-                real = s.below_min_real if s else 0
-                ui.html(_val_pct_html(
-                    bm, tot, "var(--c-fail)" if bm > 0 else "",
-                    f' · {real} real' if real else "",
-                ))
-
-                for v in [s.min_value if s else None, s.max_value if s else None]:
-                    ui.label(f"{v:.1f}" if v is not None else "—").style(_CS)
-
-                min_inp = ui.number(
-                    value=fa.minimum_mm if fa.minimum_mm > 0 else None,
-                    placeholder="—",
-                ).props("dense borderless").style(
-                    "width:100%;font-size:.88rem;text-align:center"
-                ).classes("inline-min")
-                async def _min_commit(f=fa, inp=min_inp):
-                    val = inp.value or 0.0
-                    if val == f.minimum_mm: return
-                    if state.busy:
-                        inp.value = f.minimum_mm if f.minimum_mm > 0 else None
-                        notify("Please wait until the current change has finished", "warning")
-                        return
-                    state.busy = True
-                    f.minimum_mm = val
-                    def _work():
-                        if f.file_id: update_file(f.file_id, minimum_mm=val)
-                        f.ensure_grid()
-                        f.recalculate_and_persist()
-                    try:
-                        await asyncio.to_thread(_work)
-                    finally:
-                        state.busy = False
-                    tbl_refresh.refresh()
-                min_inp.on("blur", lambda _, f=fa, inp=min_inp: _min_commit(f, inp))
-                min_inp.on("keydown.enter", lambda _, f=fa, inp=min_inp: _min_commit(f, inp))
-
-                ui.button(icon="visibility", on_click=_det(fa)).props(
-                    "flat dense round size=sm color=primary"
-                )
+            _render_row(state, fa, idx, tbl_refresh, summary, show_detail)
 
         # ── Footer ───────────────────────────────────────────────────
         with ui.element("div").style(
@@ -497,3 +433,94 @@ def _render_table(state, tbl_refresh):
             ui.label(f"{state.sel_count} of {len(state.files)} selected").style(
                 "font-size:.93rem;color:var(--c-muted)"
             )
+
+
+def _render_row(state, fa, idx, tbl_refresh, summary, show_detail):
+    async def _open_detail():
+        await show_detail(fa, state, on_close=tbl_refresh.refresh)
+
+    @ui.refreshable
+    def row():
+        s = fa.stats
+        q = s.quality_pct if s else 0
+        status = s.status if s else "fail"
+        bg = "#eff6ff" if fa.selected else ("#f8fafc" if idx % 2 else "#fff")
+
+        with ui.element("div").style(
+            f"display:grid;grid-template-columns:{_COLS};{_COL_GAP}"
+            f"align-items:center;padding:2px 10px;min-height:50px;"
+            f"border-bottom:1px solid var(--c-border);background:{bg}"
+        ):
+            def _toggle(e):
+                fa.selected = e.value
+                tbl_refresh.refresh()
+            ui.checkbox(value=fa.selected, on_change=_toggle).props("dense")
+            ui.label(str(idx + 1)).style("font-size:.9rem;color:var(--c-muted);text-align:center")
+
+            ui.label(fa.filename).style(
+                "font-size:.95rem;font-weight:500;cursor:pointer;color:var(--c-accent);"
+                "overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+            ).on("click", _open_detail)
+
+            ui.label(PIPE_TYPE_CODES.get(fa.pipe_type, "?")).style(_CS)
+            ui.label(f'{fa.nominal_in:.3f}"').style(_CS)
+            ui.label(f"{q:.1f}%").style(
+                f"font-size:1.03rem;font-weight:700;text-align:center;color:{qcolor(q)}"
+            )
+            ui.html(badge(status)).style("text-align:center")
+
+            tot = s.total_cells if s else 0
+            ui.label(f"{tot:,}").style(_CS)
+
+            # Valid, Empty, High, <Min — with percentages
+            ui.html(_val_pct_html(s.valid_cells if s else 0, tot))
+            ui.html(_val_pct_html(s.empty_or_zero if s else 0, tot))
+            ui.html(_val_pct_html(s.above_threshold if s else 0, tot))
+
+            bm = s.below_minimum if s else 0
+            real = s.below_min_real if s else 0
+            ui.html(_val_pct_html(
+                bm, tot, "var(--c-fail)" if bm > 0 else "",
+                f' · {real} real' if real else "",
+            ))
+
+            for v in [s.min_value if s else None, s.max_value if s else None]:
+                ui.label(f"{v:.1f}" if v is not None else "—").style(_CS)
+
+            min_inp = ui.number(
+                value=fa.minimum_mm if fa.minimum_mm > 0 else None,
+                placeholder="—",
+            ).props("dense borderless").style(
+                "width:100%;font-size:.88rem;text-align:center"
+            ).classes("inline-min")
+
+            async def _min_commit():
+                val = min_inp.value or 0.0
+                if val == fa.minimum_mm:
+                    return
+                if state.busy:
+                    min_inp.value = fa.minimum_mm if fa.minimum_mm > 0 else None
+                    notify("Please wait until the current change has finished", "warning")
+                    return
+                state.busy = True
+                fa.minimum_mm = val
+                def _work():
+                    if fa.file_id:
+                        update_file(fa.file_id, minimum_mm=val)
+                    fa.ensure_grid()
+                    fa.recalculate_and_persist()
+                try:
+                    await asyncio.to_thread(_work)
+                finally:
+                    state.busy = False
+                if not min_inp.is_deleted:   # the view may have changed meanwhile
+                    row.refresh()
+                    summary.refresh()
+            min_inp.on("blur", lambda _: _min_commit())
+            min_inp.on("keydown.enter", lambda _: _min_commit())
+
+            ui.button(icon="visibility", on_click=_open_detail).props(
+                "flat dense round size=sm color=primary"
+            )
+
+    row()

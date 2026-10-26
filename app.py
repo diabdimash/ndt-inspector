@@ -56,6 +56,7 @@ def create_page():
         banner = update_banner()
         check_btn.on_click(lambda: check_now(banner))
 
+        state.dialog_host = ui.element("div")
         body()
 
 

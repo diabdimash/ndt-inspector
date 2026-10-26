@@ -3,7 +3,7 @@ NDT Data Quality Inspector — Entry Point
 
 Run (development): python main.py
 Run (packaged):    double-click NDT Inspector.exe (no console window; logs go
-                   to %APPDATA%\\NDTInspector\\logs\\app.log)
+                   to %LOCALAPPDATA%\\NDTInspector\\logs\\app.log)
 Self-test:         NDT Inspector.exe --selftest [--selftest-out FILE]  (used by build.py)
 """
 
@@ -73,7 +73,7 @@ _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 def _log_to_file():
     """No console in the packaged app: send stdout, stderr and logging to a
     file (the web server needs real streams to write to)."""
-    from core.storage import get_data_dir
+    from core.paths import get_data_dir
     log_dir = get_data_dir() / "logs"
     log_dir.mkdir(exist_ok=True)
     path = log_dir / "app.log"

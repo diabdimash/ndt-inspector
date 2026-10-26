@@ -16,7 +16,7 @@ scans of riser pipe joints (Main Tube, Choke/Kill and Booster lines). Built on
    front/back cursors give a thickness) and mark them *Real* or *Not real*.
    A cell confirmed **Real** is a true thin-wall reading: it counts as valid
    data and is reported separately as "confirmed real".
-4. **Store** everything in SQLite at `%APPDATA%\NDTInspector\data.db`
+4. **Store** everything in SQLite at `%LOCALAPPDATA%\NDTInspector\data.db`
    (presets in `presets.json` next to it).
 5. **Export** Excel (summary + per-file sheets, optional cell lists with review
    status) and PDF reports.
@@ -31,7 +31,7 @@ scans of riser pipe joints (Main Tube, Choke/Kill and Booster lines). Built on
 - **Starting it again while it runs** opens the running copy instead of a
   second one.
 - The app only accepts connections from the same PC (`127.0.0.1`).
-- Logs: `%APPDATA%\NDTInspector\logs\app.log`. If the app cannot start,
+- Logs: `%LOCALAPPDATA%\NDTInspector\logs\app.log`. If the app cannot start,
   a message box points there.
 
 ## Run from source
@@ -79,13 +79,13 @@ publishes both to the releases repo.
 **How an update is applied**
 
 The app downloads the zip, checks its size and SHA-256 (both inside the
-signed manifest), and unpacks it under `%APPDATA%\NDTInspector\updates`.
+signed manifest), and unpacks it under `%LOCALAPPDATA%\NDTInspector\updates`.
 A small script then waits for the app to exit, backs up the exe and
 `_internal` folder, copies the new build in, rolls back if anything fails,
 and starts the app again. The whole build is replaced every time, because
 compiled `.pyd` modules only work with the Python they were built with. Data
-in `%APPDATA%\NDTInspector` (sessions, reviews, presets) is never touched.
-The script logs to `%APPDATA%\NDTInspector\updates\update.log`.
+in `%LOCALAPPDATA%\NDTInspector` (sessions, reviews, presets) is never touched.
+The script logs to `%LOCALAPPDATA%\NDTInspector\updates\update.log`.
 
 Install the app in a short path, such as `C:\NDT Inspector` or a folder under
 Documents. Windows limits paths to 260 characters, and the bundle's deepest

@@ -5,8 +5,8 @@ Single database file stores:
   - sessions table: lightweight metadata (instant listing)
   - files table: per-file config + gzip-compressed grid data
 
-Location: platform-appropriate app data directory.
-  Windows:  %APPDATA%\\NDTInspector\\data.db
+Location: platform-appropriate app data directory (see core/paths.py).
+  Windows:  %LOCALAPPDATA%\\NDTInspector\\data.db
   macOS:    ~/Library/Application Support/NDTInspector/data.db
   Linux:    ~/.local/share/ndt_inspector/data.db
 """
@@ -22,6 +22,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
+
+from core.paths import get_data_dir  # noqa: F401  (re-exported)
 
 log = logging.getLogger(__name__)
 
@@ -40,20 +42,6 @@ def _stats_values(stats: Dict) -> list:
 
 
 # ── Data directory ───────────────────────────────────────────────────────────
-
-def get_data_dir() -> Path:
-    """Return platform-appropriate writable data directory."""
-    if sys.platform == "win32":
-        base = os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")
-        p = Path(base) / "NDTInspector"
-    elif sys.platform == "darwin":
-        p = Path.home() / "Library" / "Application Support" / "NDTInspector"
-    else:
-        xdg = os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
-        p = Path(xdg) / "ndt_inspector"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
-
 
 def get_db_path() -> Path:
     return get_data_dir() / "data.db"

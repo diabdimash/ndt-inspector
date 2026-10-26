@@ -19,7 +19,11 @@ from pathlib import Path
 from typing import Optional
 
 from nicegui import app, background_tasks, ui
+
+from ui_common import new_dialog
 from starlette.responses import PlainTextResponse
+
+from core.paths import get_data_dir
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +37,6 @@ STOP_IF_NEVER_CONNECTED = 180
 
 
 def _instance_file() -> Path:
-    from core.storage import get_data_dir
     return get_data_dir() / "running.json"
 
 
@@ -124,7 +127,7 @@ async def stop_app():
 def quit_button():
     """Header button that stops the app after a confirmation."""
     def _confirm():
-        with ui.dialog() as dlg, ui.card().style("padding:24px;min-width:340px"):
+        with new_dialog() as dlg, ui.card().style("padding:24px;min-width:340px"):
             ui.label("Quit NDT Inspector?").style(
                 "font-size:1.2rem;font-weight:600;color:var(--c-text)")
             ui.label("Everything is saved. Open the app again from its shortcut.").style(

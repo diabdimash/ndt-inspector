@@ -6,7 +6,7 @@ import time
 
 from nicegui import app, ui
 
-from ui_common import notify, VERSION
+from ui_common import new_dialog, notify, VERSION
 from core import update_config, updater
 
 log = logging.getLogger(__name__)
@@ -88,7 +88,7 @@ async def check_now(banner):
 def show_install_dialog(info: updater.UpdateInfo):
     reason = updater.can_install()
 
-    with ui.dialog().props("persistent") as dlg, ui.card().style(
+    with new_dialog(persistent=True) as dlg, ui.card().style(
         "width:520px;max-width:95vw;padding:24px"
     ):
         ui.label(f"Update to {info.version}").style(

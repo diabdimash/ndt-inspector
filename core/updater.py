@@ -19,7 +19,7 @@ Flow:
 
 The whole build is replaced each time: compiled .pyd modules are tied to the
 bundled Python, so individual files are never patched. User data lives in
-%APPDATA%, outside the install folder, and is never touched.
+%LOCALAPPDATA%, outside the install folder, and is never touched.
 """
 
 import base64
@@ -39,6 +39,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from core import update_config
+
+from core.paths import get_data_dir
 
 log = logging.getLogger(__name__)
 
@@ -168,7 +170,6 @@ def check_for_update(current_version: str, location: Optional[str] = None) -> Op
 # ── Download + stage ─────────────────────────────────────────────────────────
 
 def updates_dir() -> Path:
-    from core.storage import get_data_dir
     d = get_data_dir() / "updates"
     d.mkdir(parents=True, exist_ok=True)
     return d

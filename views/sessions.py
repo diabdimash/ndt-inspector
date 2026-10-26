@@ -4,7 +4,7 @@ import html
 from datetime import datetime
 from nicegui import ui
 
-from ui_common import notify, gap
+from ui_common import new_dialog, notify, gap
 from core.presets import get_manufacturers
 from core.storage import (
     list_sessions, create_session, rename_session,
@@ -26,12 +26,12 @@ def sessions_view(state, body_refresh):
             )
         with ui.row().classes("gap-2"):
             ui.button("Manage Presets", icon="settings",
-                      on_click=lambda: show_presets_dialog(state)).props(
+                      on_click=lambda: show_presets_dialog(state, on_close=body_refresh.refresh)).props(
                 "outline dense color=grey-8 no-caps"
             ).style("min-width:148px")
 
             def _new():
-                with ui.dialog() as new_dlg, ui.card().style(
+                with new_dialog(state.dialog_host) as new_dlg, ui.card().style(
                     "padding:28px 32px;min-width:440px;border-radius:12px"
                 ):
                     ui.label("New Session").style(
@@ -170,7 +170,7 @@ def sessions_view(state, body_refresh):
                         ui.button("Open", icon="login", on_click=_open).props("flat dense color=primary no-caps")
 
                         def _confirm_del(s=sid, n=name, cur=is_cur):
-                            with ui.dialog() as cd, ui.card().style("padding:24px;min-width:340px"):
+                            with new_dialog(state.dialog_host) as cd, ui.card().style("padding:24px;min-width:340px"):
                                 ui.label("Delete Session").style("font-size:1.25rem;font-weight:600;color:var(--c-text)")
                                 ui.label(f'Permanently delete "{n}"?').style("font-size:.88rem;color:var(--c-muted);margin:8px 0 16px")
                                 with ui.row().classes("w-full justify-end gap-2"):

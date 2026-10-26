@@ -1,7 +1,7 @@
 """Data models and state management for NDT Inspector."""
 
 from typing import List, Dict, Optional, Any
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from core import CleanlinessStats, calculate_cleanliness, calculate_stats_fast, GridFile
 from core.cleanliness import MM_PER_INCH
@@ -82,26 +82,40 @@ class FileAnalysis:
     def confirmed_real(self) -> set:
         return get_confirmed_real(self.file_id) if self.file_id else set()
 
-    def recalculate(self, detailed: bool = False):
-        """Recompute stats from the grid, honouring Real/Not-real reviews.
+    def compute_stats(self, detailed: bool = False) -> Optional[CleanlinessStats]:
+        """Stats from the grid, honouring Real/Not-real reviews (not stored).
 
         detailed=True also builds the cell-level lists used by the detail
         dialog and cell exports.
         """
-        if not self.grid_file:
-            return
+        if not self.ensure_grid():
+            return None
         min_mm = self.minimum_mm if self.minimum_mm > 0 else None
         real = self.confirmed_real()
         if detailed:
-            self.stats = calculate_cleanliness(
+            return calculate_cleanliness(
                 self.grid_file.grid_data, self.nominal_mm, min_mm,
                 self.grid_file.row_labels, self.grid_file.col_labels,
                 confirmed_real=real,
             )
-        else:
-            self.stats = calculate_stats_fast(
-                self.grid_file.grid_data, self.nominal_mm, min_mm, confirmed_real=real,
-            )
+        return calculate_stats_fast(
+            self.grid_file.grid_data, self.nominal_mm, min_mm, confirmed_real=real,
+        )
+
+    def recalculate(self, detailed: bool = False):
+        stats = self.compute_stats(detailed=detailed)
+        if stats is not None:
+            self.stats = stats
+
+    def release_detail(self):
+        """Drop cell lists and the grid after a detail view is closed; both
+        are rebuilt from the database when needed again."""
+        s = self.stats
+        if s is not None and s.detailed:
+            self.stats = replace(s, detailed=False, problem_cells=[], below_min_cells=[],
+                                 cells_below_80=[], cells_below_60=[], cells_below_40=[])
+        if self.file_id and self.grid_file and self.grid_file.grid_data:
+            self.grid_file.grid_data = []
 
     def recalculate_and_persist(self, detailed: bool = False):
         self.recalculate(detailed=detailed)
@@ -126,8 +140,11 @@ class FileAnalysis:
         )
         return True
 
-    def to_export_dict(self, include_cells: bool = False, cell_filter: str = None) -> Dict[str, Any]:
-        s = self.stats
+    def to_export_dict(self, include_cells: bool = False, cell_filter: Optional[str] = None,
+                       stats: Optional[CleanlinessStats] = None) -> Dict[str, Any]:
+        """Report row. ``stats`` overrides self.stats (exports pass their own
+        snapshot so a concurrent edit cannot swap the stats mid-export)."""
+        s = stats if stats is not None else self.stats
         gf = self.grid_file
         grid_size = gf.size_str if gf else "0×0"
         d = {
@@ -188,6 +205,9 @@ class PageState:
         self.session_name: str = ""
         self.view: str = "sessions"
         self.busy: bool = False   # a bulk change to files is running
+        # Page-level element that hosts dialogs, outside every refreshable
+        # area (set by app.create_page)
+        self.dialog_host = None
 
     def restore(self, session_id: str) -> bool:
         meta = get_session(session_id)

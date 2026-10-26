@@ -161,7 +161,7 @@ def build_exe(source_dir, app_name):
         "--name", app_name,
         "--noconfirm",
         "--onedir",
-        "--windowed",            # no console window; logs go to %APPDATA%
+        "--windowed",            # no console window; logs go to %LOCALAPPDATA%
         "--paths", str(source_dir),
         "--add-data", f"{nicegui_dir}{sep}nicegui",
         "--exclude-module", "Cython",

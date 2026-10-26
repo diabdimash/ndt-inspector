@@ -9,13 +9,15 @@ Features:
   - Mark cells as Real / Not Real with persistence (and clear a review)
 """
 
+import asyncio
+import inspect
 import logging
 import math
 import os
 import uuid
 from nicegui import ui
 
-from ui_common import notify, safe_filename
+from ui_common import new_dialog, notify, safe_filename
 from core.ascan import AScanData, AScanLookupError, find_ascan_for_cell, get_ascan_for_cell
 from core.storage import upsert_cell_review, delete_cell_review, get_cell_reviews
 
@@ -248,13 +250,14 @@ def _build_cursor_js(uid: str, ascan: AScanData, init_front_ns, init_back_ns) ->
     amp_str = ",".join(f"{a:.1f}" for a in ascan.amplitudes)
 
     return (
-        '(function(){'
+        '(function init(n){'
         f'var U="{uid}",PL={PAD_L},PW={pw},PT={PAD_T},PH={ph},'
         f'MN={mm_min},MR={mm_range},VL={vel},'
         f'TN={t_min},TR={t_range},N={n};'
         f'var amps=[{amp_str}];'
         'var svg=document.getElementById("svg-"+U);'
-        'if(!svg)return;'
+        # The dialog may not be mounted yet: retry for up to 5 s
+        'if(!svg){if(n<50)setTimeout(function(){init(n+1);},100);return;}'
         'var fl=document.getElementById("front-"+U),'
         'bl=document.getElementById("back-"+U),'
         'ft=document.getElementById("flbl-"+U),'
@@ -377,7 +380,7 @@ def _build_cursor_js(uid: str, ascan: AScanData, init_front_ns, init_back_ns) ->
         'window._ascanUp=function(){dr=null;};'
         'document.addEventListener("mousemove",window._ascanMove);'
         'document.addEventListener("mouseup",window._ascanUp);'
-        '})();'
+        '})(0);'
     )
 
 
@@ -431,13 +434,15 @@ def show_ascan_viewer(
     reloaded in place after every change so the caller sees it too.
     """
     nom_mm = fa.nominal_mm
-    nav = {"idx": current_cell_idx}
+    # The current cell's scan is looked up (in a worker thread) before the
+    # view is redrawn; "error" says why there is no scan.
+    nav = {"idx": current_cell_idx, "scan": ascan, "error": None}
     busy = {"saving": False}
     can_nav = all_cells is not None and len(all_cells) > 1
     if reviews is None:
         reviews = get_cell_reviews(fa.file_id) if fa.file_id else {}
 
-    with ui.dialog() as dlg, ui.card().style(
+    with new_dialog() as dlg, ui.card().style(
         "width:780px;max-width:95vw;padding:0;"
         "display:flex;flex-direction:column;overflow:hidden;border-radius:12px;"
         "box-shadow:0 20px 60px rgba(0,0,0,.18)"
@@ -456,12 +461,14 @@ def show_ascan_viewer(
         # ── Content area ────────────────────────────────────────
         content_container = ui.element("div").style("width:100%")
 
-        def _reload_reviews():
+        async def _reload_reviews():
             if fa.file_id:
                 reviews.clear()
                 reviews.update(get_cell_reviews(fa.file_id))
             if on_review_change:
-                on_review_change()
+                result = on_review_change()
+                if inspect.isawaitable(result):
+                    await result
 
         @ui.refreshable
         def _render_content():
@@ -471,12 +478,7 @@ def show_ascan_viewer(
 
             # Never fall back to another cell's waveform: if this cell's scan
             # cannot be found, say so and disable reviewing it.
-            c_ascan, c_error = ascan, None
-            if all_cells and ascan_index is not None and c_idx != current_cell_idx:
-                try:
-                    c_ascan = find_ascan_for_cell(ascan_index, c_cell.row_pos, c_cell.col_pos)
-                except AScanLookupError as e:
-                    c_ascan, c_error = None, str(e)
+            c_ascan, c_error = nav["scan"], nav["error"]
 
             c_uid = uuid.uuid4().hex[:8]
             c_init_front = c_rev.get("front_ns") if c_rev else None
@@ -583,10 +585,10 @@ def show_ascan_viewer(
                     )
                     label = "Real" if is_real else "Not Real"
                     notify(f"Marked as {label}: ({s_cell.row_pos}, {s_cell.col_pos})")
-                    _reload_reviews()
+                    await _reload_reviews()
 
                     if can_nav:
-                        _navigate(1)
+                        await _navigate(1)
                     else:
                         dlg.close()
                 except Exception as e:
@@ -595,11 +597,12 @@ def show_ascan_viewer(
                 finally:
                     busy["saving"] = False
 
-            def _clear_review(s_cell=c_cell):
+            async def _clear_review(s_cell=c_cell):
                 delete_cell_review(fa.file_id, s_cell.row_idx, s_cell.col_idx)
                 notify(f"Review cleared: ({s_cell.row_pos}, {s_cell.col_pos})")
-                _reload_reviews()
-                _render_content.refresh()
+                await _reload_reviews()
+                if not dlg.is_deleted:
+                    _render_content.refresh()
 
             # ── Footer ──────────────────────────────────────────
             with ui.element("div").style(
@@ -642,17 +645,23 @@ def show_ascan_viewer(
                 js_code = _build_cursor_js(c_uid, c_ascan, c_init_front, c_init_back)
                 ui.timer(0.2, lambda jsc=js_code: ui.run_javascript(jsc), once=True)
 
-        # Navigation
-        def _navigate(direction):
+        # Navigation: the next cell's scan is read off the UI thread
+        async def _navigate(direction):
             if not all_cells:
                 return
-            new_idx = nav["idx"] + direction
-            if new_idx < 0:
-                new_idx = len(all_cells) - 1
-            elif new_idx >= len(all_cells):
-                new_idx = 0
-            nav["idx"] = new_idx
-            _render_content.refresh()
+            new_idx = (nav["idx"] + direction) % len(all_cells)
+            c = all_cells[new_idx]
+            scan, error = None, None
+            if new_idx == current_cell_idx:
+                scan = ascan
+            elif ascan_index is not None:
+                try:
+                    scan = await asyncio.to_thread(find_ascan_for_cell, ascan_index, c.row_pos, c.col_pos)
+                except AScanLookupError as e:
+                    error = str(e)
+            nav.update(idx=new_idx, scan=scan, error=error)
+            if not dlg.is_deleted:
+                _render_content.refresh()
 
         with content_container:
             _render_content()

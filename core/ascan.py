@@ -17,6 +17,7 @@ import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -259,8 +260,10 @@ def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
 
 
 # Indexing a 1 GB file takes seconds, so indexes are cached per file and
-# rebuilt only when the file changes on disk.
-_INDEX_CACHE: Dict[str, Tuple[float, int, AScanIndex]] = {}
+# rebuilt only when the file changes on disk. Only the most recently used
+# few are kept: each holds an entry per scan position.
+_INDEX_CACHE: "OrderedDict[str, Tuple[float, int, AScanIndex]]" = OrderedDict()
+_INDEX_CACHE_SIZE = 3
 _INDEX_LOCK = threading.Lock()
 
 
@@ -274,11 +277,15 @@ def get_index(filepath: str) -> Optional[AScanIndex]:
     with _INDEX_LOCK:
         hit = _INDEX_CACHE.get(key)
         if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+            _INDEX_CACHE.move_to_end(key)
             return hit[2]
     idx = index_ascan_file(filepath)
     if idx is not None:
         with _INDEX_LOCK:
             _INDEX_CACHE[key] = (st.st_mtime, st.st_size, idx)
+            _INDEX_CACHE.move_to_end(key)
+            while len(_INDEX_CACHE) > _INDEX_CACHE_SIZE:
+                _INDEX_CACHE.popitem(last=False)
     return idx
 
 

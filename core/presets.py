@@ -7,11 +7,14 @@ and supports user-defined custom manufacturers saved to disk.
 """
 
 import json
+import os
 import copy
 import logging
 from pathlib import Path
 from typing import Dict, List, Optional
 import re
+
+from core.paths import get_data_dir
 
 log = logging.getLogger(__name__)
 
@@ -84,28 +87,63 @@ def _legacy_presets_path() -> Path:
 
 def _presets_path() -> Path:
     # Lives next to the database so all app data is in one place.
-    from core.storage import get_data_dir
     return get_data_dir() / "presets.json"
 
 
+def _merge_over_defaults(user: Dict) -> Dict:
+    """Built-in models with the user's values layered on top.
+
+    Built-in models and pipe/joint entries that a newer release adds (or
+    corrects and the user never edited) therefore reach existing installs,
+    while every value the user changed is kept.
+    """
+    merged = copy.deepcopy(_DEFAULT_PRESETS)
+    for mfr, pipes in (user or {}).items():
+        if not isinstance(pipes, dict):
+            continue
+        target = merged.setdefault(mfr, {})
+        for pipe, joints in pipes.items():
+            if not isinstance(joints, dict):
+                continue
+            tp = target.setdefault(pipe, {})
+            for joint, values in joints.items():
+                if isinstance(values, dict):
+                    tp.setdefault(joint, {}).update(values)
+    return merged
+
+
+# One presets object per data folder, shared by every browser tab, so a
+# save in one tab cannot drop models another tab added.
+_SHARED: Dict[str, Dict] = {}
+
+
 def load_presets() -> Dict:
-    """Load presets from disk, falling back to built-in defaults (deep copy)."""
-    for path in (_presets_path(), _legacy_presets_path()):
-        if path.exists():
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception as e:
-                log.warning("Could not read presets %s: %s", path, e)
-    return copy.deepcopy(_DEFAULT_PRESETS)
+    """The shared presets (built-ins plus the user's file)."""
+    key = str(_presets_path())
+    if key not in _SHARED:
+        user: Dict = {}
+        for path in (_presets_path(), _legacy_presets_path()):
+            if path.exists():
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        user = json.load(f)
+                    break
+                except Exception as e:
+                    log.warning("Could not read presets %s: %s", path, e)
+        _SHARED[key] = _merge_over_defaults(user)
+    return _SHARED[key]
 
 
 def save_presets(presets: Dict) -> None:
-    """Persist presets to disk."""
+    """Persist presets atomically (a crash mid-save keeps the old file)."""
     path = _presets_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = path.with_suffix(".json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(presets, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
 # ── Queries ──────────────────────────────────────────────────────────────────

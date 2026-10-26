@@ -31,6 +31,24 @@ def qcolor(pct):
     return {"good": "var(--c-good)", "warning": "var(--c-warn)"}.get(status_for(pct), "var(--c-fail)")
 
 
+def new_dialog(host=None, persistent: bool = False) -> ui.dialog:
+    """A dialog that deletes itself once closed.
+
+    ``host`` should be an element outside every refreshable area (see
+    PageState.dialog_host). A dialog created inside a refreshable is deleted
+    whenever that area refreshes, closing it under the user's hands.
+    """
+    if host is not None:
+        with host:
+            dlg = ui.dialog()
+    else:
+        dlg = ui.dialog()
+    if persistent:
+        dlg.props("persistent")
+    dlg.on("hide", lambda: dlg.delete() if not dlg.is_deleted else None)
+    return dlg
+
+
 def sep():
     ui.element("div").style("width:1px;height:30px;background:var(--c-border);flex-shrink:0")
 

@@ -1,12 +1,13 @@
 """Dialog views — upload, file detail, presets management."""
 
 import asyncio
+import sqlite3
 import html
 import logging
 
 from nicegui import ui, events
 
-from ui_common import notify, qcolor, gap, sep, pick_file, pick_folder, clean_path
+from ui_common import new_dialog, notify, qcolor, gap, sep, pick_file, pick_folder, clean_path
 from models import FileAnalysis, stats_to_dict
 from core import calculate_stats_fast, parse_file_bytes
 from core.cleanliness import MM_PER_INCH
@@ -28,7 +29,7 @@ log = logging.getLogger(__name__)
 def show_upload_dialog(state, body_refresh):
     upload_log = []
 
-    with ui.dialog().props("persistent") as dlg, ui.card().style(
+    with new_dialog(state.dialog_host, persistent=True) as dlg, ui.card().style(
         "width:700px;max-width:95vw;padding:25px"
     ):
         ui.label("Upload Files").style("font-size:1.25rem;font-weight:600;color:var(--c-text)")
@@ -73,6 +74,17 @@ def show_upload_dialog(state, body_refresh):
                 if pending:
                     summary += f", {pending} processing…"
                 ui.label(summary).style("font-size:.98rem;color:var(--c-muted);margin-top:8px")
+            _update_done()
+
+        transfer = {"active": False}   # files still travelling from the browser
+
+        def _update_done():
+            busy = transfer["active"] or any(s == "pending" for _, s, _ in upload_log)
+            if "btn" in done:
+                done["btn"].set_enabled(not busy)
+                done["btn"].text = "Please wait…" if busy else "Done"
+
+        done = {}
 
         def _process(fname, content, session_id, manufacturer, presets):
             """Parse, score and store one upload (runs in a worker thread)."""
@@ -117,16 +129,24 @@ def show_upload_dialog(state, body_refresh):
                     if state.session_id == sid:
                         state.files.append(fa)
                     entry[1:] = ["ok", f"{fa.grid_file.rows}×{fa.grid_file.cols}"]
+            except sqlite3.IntegrityError:
+                entry[1:] = ["error", "This session no longer exists"]
             except Exception as ex:
                 log.exception("Upload of %s failed", fname)
                 entry[1:] = ["error", str(ex)[:60]]
             log_area.refresh()
 
-        ui.upload(
+        def _transfer(active):
+            transfer["active"] = active
+            _update_done()
+
+        uploader = ui.upload(
             on_upload=_on_upload, auto_upload=True, multiple=True,
         ).props(
             'accept=".csv,.xlsx" color=primary label="Choose Files" flat'
         ).style("width:100%").classes("upload-dlg-widget")
+        uploader.on("start", lambda: _transfer(True))
+        uploader.on("finish", lambda: _transfer(False))
 
         log_area()
         gap(15)
@@ -141,7 +161,8 @@ def show_upload_dialog(state, body_refresh):
                     if err_count: msg += f", {err_count} errors"
                     notify(msg, "positive" if err_count == 0 else "warning")
                 body_refresh.refresh()
-            ui.button("Done", on_click=_close).props(
+            # Disabled while files are uploading or processing, so none are lost
+            done["btn"] = ui.button("Done", on_click=_close).props(
                 "unelevated color=primary no-caps"
             ).style("min-width:100px")
 
@@ -233,26 +254,49 @@ def _paginated_table(cells, columns, row_fn):
     _page()
 
 
-def show_detail(fa, state, on_close=None):
+async def show_detail(fa, state, on_close=None):
     if not fa.stats:
         notify("No data", "warning"); return
-    if not fa.ensure_grid():
-        notify("Could not load grid data", "negative"); return
+    if state.busy:
+        notify("Please wait until the current change has finished", "warning"); return
 
-    fa.recalculate(detailed=True)
+    # The dialog holds the page's change lock while open: a bulk Apply / Set
+    # cannot run underneath it and be undone by the dialog's older values.
+    state.busy = True
+    try:
+        stats = await asyncio.to_thread(fa.compute_stats, True)
+        reviews = await asyncio.to_thread(get_cell_reviews, fa.file_id) if fa.file_id else {}
+    except Exception:
+        state.busy = False
+        log.exception("Opening %s failed", fa.filename)
+        notify("Could not load grid data", "negative"); return
+    if stats is None:
+        state.busy = False
+        notify("Could not load grid data", "negative"); return
+    fa.stats = stats
     detail = {
-        "s": fa.stats,
+        "s": stats,
         "tab": "Problems",
         "bm_page": 0,
-        "reviews": get_cell_reviews(fa.file_id) if fa.file_id else {},
+        "reviews": reviews,
+        "working": False,
+        "again": False,
     }
 
-    with ui.dialog() as dlg, ui.card().classes("detail-dlg-card").style(
+    def _closed(e):
+        if e.value:
+            return
+        state.busy = False
+        fa.release_detail()   # cell lists and grid are reloaded when needed
+        if on_close:
+            on_close()
+
+    with new_dialog(state.dialog_host) as dlg, ui.card().classes("detail-dlg-card").style(
         "width:725px;max-width:94vw;max-height:88vh;padding:0;"
         "display:flex;flex-direction:column;overflow:hidden;border-radius:12px"
     ):
         # Fires for the X button, Esc and a backdrop click alike
-        dlg.on_value_change(lambda e: on_close() if on_close and not e.value else None)
+        dlg.on_value_change(_closed)
 
         # A-scan viewer dialogs live here, outside the refreshable body, so
         # refreshing the body after a review does not destroy an open viewer.
@@ -275,21 +319,45 @@ def show_detail(fa, state, on_close=None):
             "padding:8px 25px;display:flex;align-items:center;gap:10px;"
             "flex-shrink:0;width:100%;box-sizing:border-box;justify-content:center"
         ):
-            def _recalc(force=False):
-                """Apply the settings bar and rescore. No-op if nothing changed."""
-                new = (pt_sel.value, jt_sel.value,
-                       nom_inp.value or fa.nominal_in, min_inp.value or 0.0)
-                old = (fa.pipe_type, fa.joint_type, fa.nominal_in, fa.minimum_mm)
-                if new == old and not force:
+            async def _recalc(force=False):
+                """Apply the settings bar and rescore (in a worker thread).
+
+                No-op if nothing changed. Changes made while a rescore runs
+                are picked up by one more pass afterwards.
+                """
+                if detail["working"]:
+                    detail["again"] = True
                     return
-                fa.pipe_type, fa.joint_type, fa.nominal_in, fa.minimum_mm = new
-                if fa.file_id and new != old:
-                    update_file(fa.file_id, pipe_type=fa.pipe_type,
-                                joint_type=fa.joint_type, nominal_in=fa.nominal_in,
-                                minimum_mm=fa.minimum_mm)
-                fa.recalculate_and_persist(detailed=True)
+                detail["working"] = True
+                changed_any = False
+                try:
+                    while True:
+                        detail["again"] = False
+                        new = (pt_sel.value, jt_sel.value,
+                               nom_inp.value or fa.nominal_in, min_inp.value or 0.0)
+                        old = (fa.pipe_type, fa.joint_type, fa.nominal_in, fa.minimum_mm)
+                        if new == old and not force:
+                            break
+                        changed_any = changed_any or new != old
+                        fa.pipe_type, fa.joint_type, fa.nominal_in, fa.minimum_mm = new
+
+                        def _work(persist_settings=new != old):
+                            if fa.file_id and persist_settings:
+                                update_file(fa.file_id, pipe_type=fa.pipe_type,
+                                            joint_type=fa.joint_type, nominal_in=fa.nominal_in,
+                                            minimum_mm=fa.minimum_mm)
+                            fa.recalculate_and_persist(detailed=True)
+                        await asyncio.to_thread(_work)
+                        force = False
+                        if not detail["again"]:
+                            break
+                finally:
+                    detail["working"] = False
+                if dlg.is_deleted or fa.stats is detail["s"]:
+                    return
                 detail["s"] = fa.stats
-                detail["bm_page"] = 0 if new != old else detail["bm_page"]
+                if changed_any:
+                    detail["bm_page"] = 0
                 body_area.refresh()
 
             def _preset_nominal(pt, jt):
@@ -303,18 +371,18 @@ def show_detail(fa, state, on_close=None):
                 get_joint_types(fa.pipe_type), value=fa.joint_type,
             ).props("dense outlined").style("min-width:75px;max-width:112px").classes("tb-select-sm")
             jt_sel.set_visibility(len(get_joint_types(fa.pipe_type)) > 1)
-            def _pt_ch(e):
+            async def _pt_ch(e):
                 jts = get_joint_types(e.value)
                 jt_sel.options = jts; jt_sel.value = jts[0]
                 jt_sel.set_visibility(len(jts) > 1)
                 nom_inp.value = _preset_nominal(e.value, jts[0])
-                _recalc()
+                await _recalc()
             pt_sel.on_value_change(_pt_ch)
-            def _jt_ch(e):
+            async def _jt_ch(e):
                 if e.value is None:
                     return
                 nom_inp.value = _preset_nominal(pt_sel.value, e.value)
-                _recalc()
+                await _recalc()
             jt_sel.on_value_change(_jt_ch)
 
             sep()
@@ -338,11 +406,11 @@ def show_detail(fa, state, on_close=None):
             min_inp.on("blur", lambda _: _recalc())
             min_inp.on("keydown.enter", lambda _: _recalc())
 
-        def _on_review_change():
+        async def _on_review_change():
             detail["reviews"].clear()
             if fa.file_id:
                 detail["reviews"].update(get_cell_reviews(fa.file_id))
-            _recalc(force=True)
+            await _recalc(force=True)
 
         # ── Scrollable body ──────────────────────────────────────────
         @ui.refreshable
@@ -384,7 +452,7 @@ def show_detail(fa, state, on_close=None):
                         if nom_mm > 0:
                             facts.append(f'Nominal: <b>{fa.nominal_in:.3f}"</b> ({nom_mm:.1f} mm)')
                         if fa.minimum_mm > 0:
-                            facts.append(f"Min real: <b>{fa.minimum_mm:.1f}</b> mm")
+                            facts.append(f"Min real: <b>{fa.minimum_mm:g}</b> mm")
                         ui.html('<div style="font-size:1rem;color:var(--c-text);line-height:1.7">' + "<br>".join(facts) + "</div>")
 
                 # Cell composition (constrained width)
@@ -590,7 +658,7 @@ def _tab_below_min(fa, s, detail, viewer_host, on_review_change):
                 ui.element("div").style("width:1px;height:32px;background:var(--c-border)")
                 ui.html(
                     f'<span style="font-size:.93rem;color:var(--c-text)">'
-                    f'Threshold: <b>{fa.minimum_mm:.1f} mm</b> · '
+                    f'Threshold: <b>{fa.minimum_mm:g} mm</b> · '
                     f'{_pct(cnt, s.total_cells)} of cells · '
                     f'Nominal: {fa.nominal_in:.3f}″ ({nom_mm:.1f} mm)</span>'
                 )
@@ -835,11 +903,15 @@ def _paginated_table_with_ascan(cells, fa, detail, nom_mm, viewer_host, on_revie
 # Presets Management Dialog
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def show_presets_dialog(state):
-    with ui.dialog() as dlg, ui.card().classes("detail-dlg-card").style(
+def show_presets_dialog(state, on_close=None):
+    """Edit model presets. ``on_close`` runs when the dialog closes (the
+    page uses it to redraw model dropdowns with any added models)."""
+    with new_dialog(state.dialog_host) as dlg, ui.card().classes("detail-dlg-card").style(
         "width:780px;max-width:95vw;max-height:90vh;padding:0;"
         "display:flex;flex-direction:column;overflow:hidden;border-radius:12px"
     ):
+        if on_close:
+            dlg.on_value_change(lambda e: on_close() if not e.value else None)
         # ── Header ───────────────────────────────────────────────────
         with ui.element("div").style(
             "background:var(--c-primary);color:#fff;padding:14px 28px;"
