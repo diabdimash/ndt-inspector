@@ -71,6 +71,7 @@ class FileAnalysis:
     nominal_in: float
     minimum_mm: float = 0.0
     ascan_path: str = ""
+    file_sha256: str = ""        # fingerprint of the uploaded file
     stats: Optional[CleanlinessStats] = None
     selected: bool = False
     file_id: Optional[int] = None
@@ -149,6 +150,7 @@ class FileAnalysis:
         grid_size = gf.size_str if gf else "0×0"
         d = {
             "filename": self.filename, "grid_size": grid_size,
+            "file_sha256": self.file_sha256,
             "pipe_type": PIPE_TYPE_CODES.get(self.pipe_type, self.pipe_type),
             "nominal_in": self.nominal_in,
             "nominal_mm": round(self.nominal_mm, 3),
@@ -186,6 +188,9 @@ class FileAnalysis:
                 d["problem_cells"].append({
                     "row": c.row_pos, "col": c.col_pos, "value": c.value, "issue": c.issue,
                     "review": _REVIEW_LABELS[rev["is_real"]] if rev else "",
+                    "reviewer": rev.get("reviewer", "") if rev else "",
+                    "reviewed_at": (rev.get("reviewed_at") or "")[:16].replace("T", " ") if rev else "",
+                    "measured_mm": rev.get("calc_thickness_mm") if rev else None,
                 })
         return d
 
@@ -234,6 +239,7 @@ class PageState:
                 nominal_in=fd.get("nominal_in", 1.0),
                 minimum_mm=fd.get("minimum_mm", 0.0),
                 ascan_path=fd.get("ascan_path", ""),
+                file_sha256=fd.get("file_sha256", ""),
                 file_id=fd["file_id"],
                 stats=stats_from_db(fd),
             ))

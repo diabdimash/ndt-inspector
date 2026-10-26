@@ -11,14 +11,14 @@ Location: platform-appropriate app data directory (see core/paths.py).
   Linux:    ~/.local/share/ndt_inspector/data.db
 """
 
+import getpass
 import gzip
 import json
-import os
 import logging
 import sqlite3
-import sys
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
@@ -62,131 +62,210 @@ def _get_conn() -> sqlite3.Connection:
     db_path = get_db_path()
     conn = getattr(_LOCAL, "conn", None)
     if conn is None or getattr(_LOCAL, "path", None) != db_path:
-        conn = sqlite3.connect(str(db_path), timeout=10)
+        # isolation_level=None: transactions are explicit (BEGIN ... COMMIT),
+        # so schema upgrades are atomic; other statements autocommit as before
+        conn = sqlite3.connect(str(db_path), timeout=10, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")      # safe concurrent reads
         conn.execute("PRAGMA synchronous=NORMAL")     # good perf, safe enough
         conn.execute("PRAGMA foreign_keys=ON")
         with _SCHEMA_LOCK:
             if db_path not in _SCHEMA_READY:
-                _init_schema(conn)
+                try:
+                    _init_schema(conn, db_path)
+                except Exception:
+                    conn.close()
+                    raise
                 _SCHEMA_READY.add(db_path)
         _LOCAL.conn, _LOCAL.path = conn, db_path
     return conn
 
 
-def _init_schema(conn: sqlite3.Connection):
-    conn.executescript("""
-        CREATE TABLE IF NOT EXISTS sessions (
-            id            TEXT PRIMARY KEY,
-            name          TEXT NOT NULL DEFAULT '',
-            manufacturer  TEXT NOT NULL DEFAULT '',
-            created_at    TEXT NOT NULL,
-            updated_at    TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS files (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            session_id    TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            filename      TEXT NOT NULL,
-            manufacturer  TEXT NOT NULL DEFAULT '',
-            pipe_type     TEXT NOT NULL DEFAULT 'Main Tube',
-            joint_type    TEXT NOT NULL DEFAULT 'Slick',
-            nominal_in    REAL NOT NULL DEFAULT 1.0,
-            minimum_mm    REAL NOT NULL DEFAULT 0.0,
-            rows          INTEGER NOT NULL DEFAULT 0,
-            cols          INTEGER NOT NULL DEFAULT 0,
-            file_size_kb  REAL NOT NULL DEFAULT 0.0,
-            row_labels    TEXT NOT NULL DEFAULT '[]',
-            col_labels    TEXT NOT NULL DEFAULT '[]',
-            grid_blob     BLOB NOT NULL,
-            -- Cached stats (so we never decompress grids just for the table view)
-            quality_pct      REAL NOT NULL DEFAULT 0,
-            total_cells      INTEGER NOT NULL DEFAULT 0,
-            valid_cells      INTEGER NOT NULL DEFAULT 0,
-            empty_or_zero    INTEGER NOT NULL DEFAULT 0,
-            negative_values  INTEGER NOT NULL DEFAULT 0,
-            above_threshold  INTEGER NOT NULL DEFAULT 0,
-            below_minimum    INTEGER NOT NULL DEFAULT 0,
-            below_80         INTEGER NOT NULL DEFAULT 0,
-            below_60         INTEGER NOT NULL DEFAULT 0,
-            below_40         INTEGER NOT NULL DEFAULT 0,
-            total_filtered   INTEGER NOT NULL DEFAULT 0,
-            min_value        REAL,
-            max_value        REAL,
-            mean_value       REAL,
-            status           TEXT NOT NULL DEFAULT 'fail',
-            created_at    TEXT NOT NULL
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_files_session
-            ON files(session_id);
-
-        CREATE TABLE IF NOT EXISTS cell_reviews (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            file_id       INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-            row_idx       INTEGER NOT NULL,
-            col_idx       INTEGER NOT NULL,
-            row_label     TEXT NOT NULL DEFAULT '',
-            col_label     TEXT NOT NULL DEFAULT '',
-            cell_value    REAL NOT NULL DEFAULT 0,
-            is_real       INTEGER NOT NULL DEFAULT 1,
-            front_ns      REAL,
-            back_ns       REAL,
-            calc_thickness_mm REAL,
-            reviewed_at   TEXT NOT NULL,
-            UNIQUE(file_id, row_idx, col_idx)
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_reviews_file
-            ON cell_reviews(file_id);
-    """)
-    # Migration: add stats columns to existing DBs
-    _migrate_add_stats_columns(conn)
-    _migrate_add_ascan_columns(conn)
+class StorageError(Exception):
+    """The database cannot be used (the message says why and what to do)."""
 
 
-def _migrate_add_stats_columns(conn: sqlite3.Connection):
-    """Add stats columns if they don't exist yet (for DBs created before this version)."""
+# ── Schema versions ──────────────────────────────────────────────────────────
+#
+# PRAGMA user_version records which migrations a database has had. Each
+# migration runs in one transaction together with the version bump, after a
+# backup copy of the database has been taken; any failure rolls it back and
+# stops start-up with a clear error instead of failing later on an INSERT.
+# Migrations are idempotent so databases from before versioning (version 0,
+# possibly with some columns already added by older releases) upgrade cleanly.
+
+_BASE_TABLES = [
+    """CREATE TABLE IF NOT EXISTS sessions (
+        id            TEXT PRIMARY KEY,
+        name          TEXT NOT NULL DEFAULT '',
+        manufacturer  TEXT NOT NULL DEFAULT '',
+        created_at    TEXT NOT NULL,
+        updated_at    TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS files (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id    TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        filename      TEXT NOT NULL,
+        manufacturer  TEXT NOT NULL DEFAULT '',
+        pipe_type     TEXT NOT NULL DEFAULT 'Main Tube',
+        joint_type    TEXT NOT NULL DEFAULT 'Slick',
+        nominal_in    REAL NOT NULL DEFAULT 1.0,
+        minimum_mm    REAL NOT NULL DEFAULT 0.0,
+        rows          INTEGER NOT NULL DEFAULT 0,
+        cols          INTEGER NOT NULL DEFAULT 0,
+        file_size_kb  REAL NOT NULL DEFAULT 0.0,
+        row_labels    TEXT NOT NULL DEFAULT '[]',
+        col_labels    TEXT NOT NULL DEFAULT '[]',
+        grid_blob     BLOB NOT NULL,
+        created_at    TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_files_session ON files(session_id)",
+    """CREATE TABLE IF NOT EXISTS cell_reviews (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_id       INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+        row_idx       INTEGER NOT NULL,
+        col_idx       INTEGER NOT NULL,
+        row_label     TEXT NOT NULL DEFAULT '',
+        col_label     TEXT NOT NULL DEFAULT '',
+        cell_value    REAL NOT NULL DEFAULT 0,
+        is_real       INTEGER NOT NULL DEFAULT 1,
+        front_ns      REAL,
+        back_ns       REAL,
+        calc_thickness_mm REAL,
+        reviewed_at   TEXT NOT NULL,
+        UNIQUE(file_id, row_idx, col_idx)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_reviews_file ON cell_reviews(file_id)",
+]
+
+
+@contextmanager
+def _transaction():
+    """All statements inside commit together or not at all."""
+    conn = _get_conn()
+    conn.execute("BEGIN IMMEDIATE")
     try:
-        cursor = conn.execute("PRAGMA table_info(files)")
-        existing = {row[1] for row in cursor.fetchall()}
-        new_cols = [
-            ("quality_pct",     "REAL NOT NULL DEFAULT 0"),
-            ("total_cells",     "INTEGER NOT NULL DEFAULT 0"),
-            ("valid_cells",     "INTEGER NOT NULL DEFAULT 0"),
-            ("empty_or_zero",   "INTEGER NOT NULL DEFAULT 0"),
-            ("negative_values", "INTEGER NOT NULL DEFAULT 0"),
-            ("above_threshold", "INTEGER NOT NULL DEFAULT 0"),
-            ("below_minimum",   "INTEGER NOT NULL DEFAULT 0"),
-            ("below_min_real",  "INTEGER NOT NULL DEFAULT 0"),
-            ("below_80",        "INTEGER NOT NULL DEFAULT 0"),
-            ("below_60",        "INTEGER NOT NULL DEFAULT 0"),
-            ("below_40",        "INTEGER NOT NULL DEFAULT 0"),
-            ("total_filtered",  "INTEGER NOT NULL DEFAULT 0"),
-            ("min_value",       "REAL"),
-            ("max_value",       "REAL"),
-            ("mean_value",      "REAL"),
-            ("status",          "TEXT NOT NULL DEFAULT 'fail'"),
-        ]
-        for col_name, col_def in new_cols:
-            if col_name not in existing:
-                conn.execute(f"ALTER TABLE files ADD COLUMN {col_name} {col_def}")
-        conn.commit()
-    except Exception as e:
-        log.warning("Stats column migration failed: %s", e)
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
 
 
-def _migrate_add_ascan_columns(conn: sqlite3.Connection):
-    """Add ascan_path column to files table if it doesn't exist."""
+def current_user() -> str:
+    """Windows user name, recorded as the reviewer of cell reviews."""
     try:
-        cursor = conn.execute("PRAGMA table_info(files)")
-        existing = {row[1] for row in cursor.fetchall()}
-        if "ascan_path" not in existing:
-            conn.execute("ALTER TABLE files ADD COLUMN ascan_path TEXT NOT NULL DEFAULT ''")
-            conn.commit()
-    except Exception as e:
-        log.warning("A-scan column migration failed: %s", e)
+        return getpass.getuser()
+    except Exception:
+        return ""
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _add_columns(conn: sqlite3.Connection, table: str, cols) -> None:
+    existing = _columns(conn, table)
+    for name, definition in cols:
+        if name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+
+def _migration_1(conn):
+    """Base tables plus the cached stats and A-scan columns that older
+    releases added one by one."""
+    for stmt in _BASE_TABLES:
+        conn.execute(stmt)
+    _add_columns(conn, "files", [
+        ("quality_pct",     "REAL NOT NULL DEFAULT 0"),
+        ("total_cells",     "INTEGER NOT NULL DEFAULT 0"),
+        ("valid_cells",     "INTEGER NOT NULL DEFAULT 0"),
+        ("empty_or_zero",   "INTEGER NOT NULL DEFAULT 0"),
+        ("negative_values", "INTEGER NOT NULL DEFAULT 0"),
+        ("above_threshold", "INTEGER NOT NULL DEFAULT 0"),
+        ("below_minimum",   "INTEGER NOT NULL DEFAULT 0"),
+        ("below_min_real",  "INTEGER NOT NULL DEFAULT 0"),
+        ("below_80",        "INTEGER NOT NULL DEFAULT 0"),
+        ("below_60",        "INTEGER NOT NULL DEFAULT 0"),
+        ("below_40",        "INTEGER NOT NULL DEFAULT 0"),
+        ("total_filtered",  "INTEGER NOT NULL DEFAULT 0"),
+        ("min_value",       "REAL"),
+        ("max_value",       "REAL"),
+        ("mean_value",      "REAL"),
+        ("status",          "TEXT NOT NULL DEFAULT 'fail'"),
+        ("ascan_path",      "TEXT NOT NULL DEFAULT ''"),
+    ])
+
+
+def _migration_2(conn):
+    """Traceability: who reviewed a cell, the full review history, and a
+    fingerprint of each uploaded file."""
+    _add_columns(conn, "cell_reviews", [("reviewer", "TEXT NOT NULL DEFAULT ''")])
+    _add_columns(conn, "files", [("file_sha256", "TEXT NOT NULL DEFAULT ''")])
+    conn.execute("""CREATE TABLE IF NOT EXISTS cell_review_history (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_id       INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+        row_idx       INTEGER NOT NULL,
+        col_idx       INTEGER NOT NULL,
+        action        TEXT NOT NULL,          -- 'real', 'not_real' or 'cleared'
+        cell_value    REAL,
+        front_ns      REAL,
+        back_ns       REAL,
+        calc_thickness_mm REAL,
+        minimum_mm    REAL,
+        reviewer      TEXT NOT NULL DEFAULT '',
+        at            TEXT NOT NULL
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_review_history_file "
+                 "ON cell_review_history(file_id)")
+
+
+_MIGRATIONS = [_migration_1, _migration_2]
+SCHEMA_VERSION = len(_MIGRATIONS)
+_BACKUPS_KEPT = 5
+
+
+def _backup(conn: sqlite3.Connection, db_path: Path, version: int) -> Path:
+    """Consistent copy of the database (SQLite online backup, WAL-safe)."""
+    folder = db_path.parent / "backups"
+    folder.mkdir(exist_ok=True)
+    dest = folder / f"data-v{version}-{datetime.now():%Y%m%d-%H%M%S}.db"
+    target = sqlite3.connect(str(dest))
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    for old in sorted(folder.glob("data-v*.db"))[:-_BACKUPS_KEPT]:
+        old.unlink(missing_ok=True)
+    return dest
+
+
+def _init_schema(conn: sqlite3.Connection, db_path: Path):
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > SCHEMA_VERSION:
+        raise StorageError(
+            f"The database at {db_path} was created by a newer NDT Inspector "
+            f"(schema {version}, this version understands {SCHEMA_VERSION}). "
+            "Update the app instead of using this older version.")
+    if version == SCHEMA_VERSION:
+        return
+    has_data = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'").fetchone()
+    backup = _backup(conn, db_path, version) if has_data else None
+    for step in range(version, SCHEMA_VERSION):
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _MIGRATIONS[step](conn)
+            conn.execute(f"PRAGMA user_version = {step + 1}")
+            conn.execute("COMMIT")
+        except Exception as e:
+            conn.execute("ROLLBACK")
+            log.exception("Database upgrade to schema %d failed", step + 1)
+            where = f" A copy of the data from before the upgrade is at {backup}." if backup else ""
+            raise StorageError(
+                f"The database could not be upgraded (step {step + 1}): {e}.{where}") from e
+    log.info("Database at schema %d%s", SCHEMA_VERSION,
+             f" (backup before upgrade: {backup})" if backup else "")
 
 
 # ── Compression helpers ──────────────────────────────────────────────────────
@@ -315,32 +394,33 @@ def add_file(session_id: str, filename: str, grid_data: List[List[Any]],
              manufacturer: str = "", pipe_type: str = "Main Tube",
              joint_type: str = "Slick", nominal_in: float = 1.0,
              minimum_mm: float = 0.0,
-             stats: Optional[Dict] = None) -> int:
+             stats: Optional[Dict] = None,
+             file_sha256: str = "") -> int:
     """
     Add a file to a session. Compresses grid and stores as blob.
-    Optionally stores pre-calculated stats dict.
+    Optionally stores pre-calculated stats dict and the SHA-256 of the
+    uploaded file (shown in reports to identify the exact input).
     Returns file id.
     """
-    conn = _get_conn()
     blob = _compress_grid(grid_data)
     now = datetime.now().isoformat()
 
     columns = (
         "session_id", "filename", "manufacturer", "pipe_type", "joint_type",
         "nominal_in", "minimum_mm", "rows", "cols", "file_size_kb",
-        "row_labels", "col_labels", "grid_blob",
+        "row_labels", "col_labels", "grid_blob", "file_sha256",
     ) + _STATS_COLUMNS + ("created_at",)
     vals = [session_id, filename, manufacturer, pipe_type, joint_type,
             nominal_in, minimum_mm, rows, cols, file_size_kb,
-            json.dumps(row_labels), json.dumps(col_labels), blob,
+            json.dumps(row_labels), json.dumps(col_labels), blob, file_sha256,
             *_stats_values(stats or {}), now]
-    cur = conn.execute(
-        f"INSERT INTO files ({', '.join(columns)}) VALUES ({','.join('?' * len(columns))})",
-        vals,
-    )
-    conn.execute("UPDATE sessions SET updated_at=? WHERE id=?",
-                 (now, session_id))
-    conn.commit()
+    with _transaction() as conn:
+        cur = conn.execute(
+            f"INSERT INTO files ({', '.join(columns)}) VALUES ({','.join('?' * len(columns))})",
+            vals,
+        )
+        conn.execute("UPDATE sessions SET updated_at=? WHERE id=?",
+                     (now, session_id))
     return cur.lastrowid
 
 
@@ -433,7 +513,7 @@ def load_session_meta(session_id: str) -> List[Dict]:
     rows = conn.execute(
         "SELECT id, filename, manufacturer, pipe_type, joint_type, "
         "nominal_in, minimum_mm, rows, cols, file_size_kb, "
-        "row_labels, col_labels, ascan_path, "
+        "row_labels, col_labels, ascan_path, file_sha256, "
         f"{', '.join(_STATS_COLUMNS)} "
         "FROM files WHERE session_id=? ORDER BY created_at, id",
         (session_id,),
@@ -454,6 +534,7 @@ def load_session_meta(session_id: str) -> List[Dict]:
             "row_labels":      json.loads(r["row_labels"]),
             "col_labels":      json.loads(r["col_labels"]),
             "ascan_path":      r["ascan_path"] or "",
+            "file_sha256":     r["file_sha256"] or "",
         }
         d.update({c: r[c] for c in _STATS_COLUMNS})
         result.append(d)
@@ -532,34 +613,10 @@ def migrate_json_sessions():
             created = data.get("created_at", data.get("saved_at", datetime.now().isoformat()))
             updated = data.get("saved_at", datetime.now().isoformat())
 
-            conn.execute(
-                "INSERT INTO sessions (id, name, manufacturer, created_at, updated_at) "
-                "VALUES (?,?,?,?,?)",
-                (sid, name, mfr, created, updated),
-            )
-
-            for fd in data.get("files", []):
-                grid = fd.get("grid_data", [])
-                if not grid:
-                    continue
-                blob = _compress_grid(grid)
-                conn.execute(
-                    "INSERT INTO files "
-                    "(session_id, filename, manufacturer, pipe_type, joint_type, "
-                    " nominal_in, minimum_mm, rows, cols, file_size_kb, "
-                    " row_labels, col_labels, grid_blob, created_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (sid, fd.get("filename", ""), fd.get("manufacturer", mfr),
-                     fd.get("pipe_type", "Main Tube"), fd.get("joint_type", "Slick"),
-                     fd.get("nominal_in", 1.0), fd.get("minimum_mm", 0.0),
-                     fd.get("rows", len(grid)),
-                     fd.get("cols", max((len(r) for r in grid), default=0)),
-                     fd.get("file_size_kb", 0.0),
-                     json.dumps(fd.get("row_labels", [])),
-                     json.dumps(fd.get("col_labels", [])),
-                     blob, updated),
-                )
-            conn.commit()
+            # One transaction per session: a bad file row leaves no
+            # half-imported session behind (the file is retried next start)
+            with _transaction() as tx:
+                _import_json_session(tx, sid, name, mfr, created, updated, data)
             imported += 1
 
             # Rename old file so we don't re-import
@@ -570,6 +627,35 @@ def migrate_json_sessions():
             continue
 
     return imported
+
+
+def _import_json_session(conn, sid, name, mfr, created, updated, data):
+    conn.execute(
+        "INSERT INTO sessions (id, name, manufacturer, created_at, updated_at) "
+        "VALUES (?,?,?,?,?)",
+        (sid, name, mfr, created, updated),
+    )
+    for fd in data.get("files", []):
+        grid = fd.get("grid_data", [])
+        if not grid:
+            continue
+        blob = _compress_grid(grid)
+        conn.execute(
+            "INSERT INTO files "
+            "(session_id, filename, manufacturer, pipe_type, joint_type, "
+            " nominal_in, minimum_mm, rows, cols, file_size_kb, "
+            " row_labels, col_labels, grid_blob, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (sid, fd.get("filename", ""), fd.get("manufacturer", mfr),
+             fd.get("pipe_type", "Main Tube"), fd.get("joint_type", "Slick"),
+             fd.get("nominal_in", 1.0), fd.get("minimum_mm", 0.0),
+             fd.get("rows", len(grid)),
+             fd.get("cols", max((len(r) for r in grid), default=0)),
+             fd.get("file_size_kb", 0.0),
+             json.dumps(fd.get("row_labels", [])),
+             json.dumps(fd.get("col_labels", [])),
+             blob, updated),
+        )
 
 
 # ── A-scan path ──────────────────────────────────────────────────────────────
@@ -597,23 +683,49 @@ def upsert_cell_review(
     front_ns: Optional[float] = None,
     back_ns: Optional[float] = None,
     calc_thickness_mm: Optional[float] = None,
+    reviewer: Optional[str] = None,
+    minimum_mm: Optional[float] = None,
 ):
-    """Insert or update a cell review (real/not-real marking)."""
-    conn = _get_conn()
+    """Insert or update a cell review (real/not-real marking) and append it
+    to the cell's review history."""
     now = datetime.now().isoformat()
+    reviewer = current_user() if reviewer is None else reviewer
+    with _transaction() as conn:
+        conn.execute(
+            "INSERT INTO cell_reviews "
+            "(file_id, row_idx, col_idx, row_label, col_label, cell_value, "
+            " is_real, front_ns, back_ns, calc_thickness_mm, reviewed_at, reviewer) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(file_id, row_idx, col_idx) DO UPDATE SET "
+            "is_real=excluded.is_real, front_ns=excluded.front_ns, "
+            "back_ns=excluded.back_ns, calc_thickness_mm=excluded.calc_thickness_mm, "
+            "reviewed_at=excluded.reviewed_at, reviewer=excluded.reviewer",
+            (file_id, row_idx, col_idx, row_label, col_label, cell_value,
+             1 if is_real else 0, front_ns, back_ns, calc_thickness_mm, now, reviewer),
+        )
+        _log_review(conn, file_id, row_idx, col_idx, "real" if is_real else "not_real",
+                    cell_value, front_ns, back_ns, calc_thickness_mm, minimum_mm, reviewer, now)
+
+
+def _log_review(conn, file_id, row_idx, col_idx, action, cell_value, front_ns, back_ns,
+                calc_thickness_mm, minimum_mm, reviewer, at):
     conn.execute(
-        "INSERT INTO cell_reviews "
-        "(file_id, row_idx, col_idx, row_label, col_label, cell_value, "
-        " is_real, front_ns, back_ns, calc_thickness_mm, reviewed_at) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?) "
-        "ON CONFLICT(file_id, row_idx, col_idx) DO UPDATE SET "
-        "is_real=excluded.is_real, front_ns=excluded.front_ns, "
-        "back_ns=excluded.back_ns, calc_thickness_mm=excluded.calc_thickness_mm, "
-        "reviewed_at=excluded.reviewed_at",
-        (file_id, row_idx, col_idx, row_label, col_label, cell_value,
-         1 if is_real else 0, front_ns, back_ns, calc_thickness_mm, now),
+        "INSERT INTO cell_review_history (file_id, row_idx, col_idx, action, cell_value, "
+        "front_ns, back_ns, calc_thickness_mm, minimum_mm, reviewer, at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (file_id, row_idx, col_idx, action, cell_value, front_ns, back_ns,
+         calc_thickness_mm, minimum_mm, reviewer, at),
     )
-    conn.commit()
+
+
+def get_review_history(file_id: int) -> List[Dict]:
+    """Every review action on a file, oldest first."""
+    rows = _get_conn().execute(
+        "SELECT row_idx, col_idx, action, cell_value, calc_thickness_mm, minimum_mm, "
+        "reviewer, at FROM cell_review_history WHERE file_id=? ORDER BY id",
+        (file_id,),
+    ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def get_cell_reviews(file_id: int) -> Dict[Tuple[int, int], Dict]:
@@ -624,7 +736,7 @@ def get_cell_reviews(file_id: int) -> Dict[Tuple[int, int], Dict]:
     conn = _get_conn()
     rows = conn.execute(
         "SELECT row_idx, col_idx, row_label, col_label, cell_value, "
-        "is_real, front_ns, back_ns, calc_thickness_mm, reviewed_at "
+        "is_real, front_ns, back_ns, calc_thickness_mm, reviewed_at, reviewer "
         "FROM cell_reviews WHERE file_id=?",
         (file_id,),
     ).fetchall()
@@ -638,6 +750,7 @@ def get_cell_reviews(file_id: int) -> Dict[Tuple[int, int], Dict]:
             "back_ns": r["back_ns"],
             "calc_thickness_mm": r["calc_thickness_mm"],
             "reviewed_at": r["reviewed_at"],
+            "reviewer": r["reviewer"],
         }
         for r in rows
     }
@@ -653,11 +766,15 @@ def get_confirmed_real(file_id: int) -> set:
     return {(r["row_idx"], r["col_idx"]) for r in rows}
 
 
-def delete_cell_review(file_id: int, row_idx: int, col_idx: int):
-    """Delete a single cell review."""
-    conn = _get_conn()
-    conn.execute(
-        "DELETE FROM cell_reviews WHERE file_id=? AND row_idx=? AND col_idx=?",
-        (file_id, row_idx, col_idx),
-    )
-    conn.commit()
+def delete_cell_review(file_id: int, row_idx: int, col_idx: int,
+                       reviewer: Optional[str] = None):
+    """Clear a cell's current review. The history keeps the earlier review
+    and records who cleared it."""
+    reviewer = current_user() if reviewer is None else reviewer
+    with _transaction() as conn:
+        conn.execute(
+            "DELETE FROM cell_reviews WHERE file_id=? AND row_idx=? AND col_idx=?",
+            (file_id, row_idx, col_idx),
+        )
+        _log_review(conn, file_id, row_idx, col_idx, "cleared", None, None, None, None,
+                    None, reviewer, datetime.now().isoformat())

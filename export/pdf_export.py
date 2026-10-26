@@ -19,6 +19,7 @@ from reportlab.platypus import (
 )
 
 from core.cleanliness import THRESHOLD_GOOD, THRESHOLD_WARNING
+from export.report_info import method_note, provenance
 
 
 _PRIMARY    = colors.HexColor("#1e3a5f")
@@ -47,6 +48,7 @@ def export_to_pdf(
     files_data: List[Dict[str, Any]],
     output_path: Path,
     session_name: str = "",
+    generated_by: str = "",
 ) -> Path:
     doc = SimpleDocTemplate(
         str(output_path),
@@ -184,6 +186,10 @@ def export_to_pdf(
     # ── Footer ───────────────────────────────────────────────────────────
     elements.append(Spacer(1, 15))
     elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.lightgrey, spaceAfter=4))
+    note = ParagraphStyle("N", parent=styles["Normal"], fontSize=7, textColor=colors.gray,
+                          alignment=TA_LEFT, spaceAfter=4)
+    elements.append(Paragraph(_esc(method_note()), note))
+    elements.append(Paragraph(_esc(provenance(generated_by)), note))
     elements.append(Paragraph(
         "NDT Data Quality Inspector — Pipe Integrity Assessment Tool",
         ParagraphStyle("F", parent=styles["Normal"],

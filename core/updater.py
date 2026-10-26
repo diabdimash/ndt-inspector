@@ -296,86 +296,91 @@ def can_install() -> Optional[str]:
 
 
 # Only the exe and its _internal folder are replaced, so anything else a
-# user keeps in the app folder is left alone. "ping" is the delay because
-# "timeout" needs an interactive console. Every path is written with % doubled
-# (cmd would otherwise expand "100%" in "C:\Tools 100%\..." as a variable).
+# user keeps in the app folder is left alone. robocopy runs with /IS /IT so
+# every file is copied, never skipped as "same" because its size and
+# timestamp happen to match. "ping" is the delay because
+# "timeout" needs an interactive console. Windows tools are called by full
+# path: another "find" (e.g. Git's) may come first on PATH.
+#
+# The script text is pure ASCII and every path reaches it through an
+# environment variable: cmd reads batch files in chunks and can garble a
+# UTF-8 path at a chunk boundary, and "%" in a path written into the file
+# would be expanded as a variable. Environment values are Unicode and are
+# expanded only once.
 _SCRIPT = r"""@echo off
 "%SystemRoot%\System32\chcp.com" 65001 >nul
 setlocal
-rem Windows tools by full path: another "find" (e.g. Git's) may come first on PATH
 set "SYS=%SystemRoot%\System32"
-set "PID={pid}"
-set "NEW={new}"
-set "DEST={dest}"
-set "BACKUP={backup}"
-set "LOG={log}"
-echo [%date% %time%] Updating "%DEST%" from "%NEW%" > "%LOG%"
+echo [%date% %time%] Updating "%NDT_U_DEST%" from "%NDT_U_NEW%" > "%NDT_U_LOG%"
 
 rem Wait (max ~2 minutes) until this copy and any other running copy of the
 rem app have exited: their open files would block the copy.
 set /a TRIES=0
+if not defined NDT_UPDATE_WAIT_TRIES set "NDT_UPDATE_WAIT_TRIES=120"
 :wait
-"%SYS%\tasklist.exe" /FI "PID eq %PID%" /NH 2>nul | "%SYS%\find.exe" /I "{exe}" >nul
+"%SYS%\tasklist.exe" /FI "PID eq %NDT_U_PID%" /NH 2>nul | "%SYS%\find.exe" /I "%NDT_U_EXE%" >nul
 if not errorlevel 1 goto still_running
-"%SYS%\tasklist.exe" /FI "IMAGENAME eq {exe}" /NH 2>nul | "%SYS%\find.exe" /I "{exe}" >nul
+"%SYS%\tasklist.exe" /FI "IMAGENAME eq %NDT_U_EXE%" /NH 2>nul | "%SYS%\find.exe" /I "%NDT_U_EXE%" >nul
 if errorlevel 1 goto go
 :still_running
 set /a TRIES+=1
-if not defined NDT_UPDATE_WAIT_TRIES set "NDT_UPDATE_WAIT_TRIES=120"
 if %TRIES% GEQ %NDT_UPDATE_WAIT_TRIES% goto timeout
 "%SYS%\PING.EXE" -n 2 127.0.0.1 >nul
 goto wait
 
 :go
-"%SYS%\robocopy.exe" "%DEST%\_internal" "%BACKUP%\_internal" /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NP >> "%LOG%"
+"%SYS%\robocopy.exe" "%NDT_U_DEST%\_internal" "%NDT_U_BACKUP%\_internal" /MIR /IS /IT /R:3 /W:1 /NFL /NDL /NJH /NJS /NP >> "%NDT_U_LOG%"
 if errorlevel 8 goto fail_backup
-copy /Y "%DEST%\{exe}" "%BACKUP%\{exe}" >> "%LOG%"
+copy /Y "%NDT_U_DEST%\%NDT_U_EXE%" "%NDT_U_BACKUP%\%NDT_U_EXE%" >> "%NDT_U_LOG%"
 if errorlevel 1 goto fail_backup
 
-"%SYS%\robocopy.exe" "%NEW%\_internal" "%DEST%\_internal" /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >> "%LOG%"
+"%SYS%\robocopy.exe" "%NDT_U_NEW%\_internal" "%NDT_U_DEST%\_internal" /MIR /IS /IT /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >> "%NDT_U_LOG%"
 if errorlevel 8 goto rollback
-copy /Y "%NEW%\{exe}" "%DEST%\{exe}" >> "%LOG%"
+copy /Y "%NDT_U_NEW%\%NDT_U_EXE%" "%NDT_U_DEST%\%NDT_U_EXE%" >> "%NDT_U_LOG%"
 if errorlevel 1 goto rollback
 
-echo [%date% %time%] Update installed >> "%LOG%"
+echo [%date% %time%] Update installed >> "%NDT_U_LOG%"
 call :restart
-rmdir /S /Q "%NEW%" 2>nul
+rmdir /S /Q "%NDT_U_NEW%" 2>nul
 exit /b 0
 
 :rollback
-echo [%date% %time%] UPDATE FAILED: copy failed, previous version restored >> "%LOG%"
-"%SYS%\robocopy.exe" "%BACKUP%\_internal" "%DEST%\_internal" /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >> "%LOG%"
-copy /Y "%BACKUP%\{exe}" "%DEST%\{exe}" >> "%LOG%"
+echo [%date% %time%] UPDATE FAILED: copy failed, previous version restored >> "%NDT_U_LOG%"
+"%SYS%\robocopy.exe" "%NDT_U_BACKUP%\_internal" "%NDT_U_DEST%\_internal" /MIR /IS /IT /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >> "%NDT_U_LOG%"
+copy /Y "%NDT_U_BACKUP%\%NDT_U_EXE%" "%NDT_U_DEST%\%NDT_U_EXE%" >> "%NDT_U_LOG%"
 call :restart
 exit /b 1
 
 :fail_backup
-echo [%date% %time%] UPDATE FAILED: could not back up the current version, update cancelled >> "%LOG%"
+echo [%date% %time%] UPDATE FAILED: could not back up the current version, update cancelled >> "%NDT_U_LOG%"
 call :restart
 exit /b 1
 
 :timeout
-echo [%date% %time%] UPDATE FAILED: NDT Inspector was still running, update cancelled >> "%LOG%"
+echo [%date% %time%] UPDATE FAILED: NDT Inspector was still running, update cancelled >> "%NDT_U_LOG%"
 call :restart
 exit /b 1
 
 :restart
-if not defined NDT_UPDATE_NO_RESTART start "" "%DEST%\{exe}"
+if not defined NDT_UPDATE_NO_RESTART start "" "%NDT_U_DEST%\%NDT_U_EXE%"
 exit /b 0
 """
 
 
-def _cmd_value(text: str) -> str:
-    return str(text).replace("%", "%%")
+def update_script_env(pid: int, new: Path, dest: Path, backup: Path, log_path: Path,
+                      exe: str = APP_EXE) -> dict:
+    """Environment for the update script (paths travel as Unicode values)."""
+    env = dict(os.environ)
+    env.update({
+        "NDT_U_PID": str(pid), "NDT_U_NEW": str(new), "NDT_U_DEST": str(dest),
+        "NDT_U_BACKUP": str(backup), "NDT_U_LOG": str(log_path), "NDT_U_EXE": exe,
+    })
+    return env
 
 
-def build_update_script(pid: int, new: Path, dest: Path, backup: Path, log_path: Path,
-                        exe: str = APP_EXE) -> str:
-    """The .cmd text that swaps ``dest`` for ``new`` once process ``pid`` exits."""
-    return _SCRIPT.format(
-        pid=pid, new=_cmd_value(new), dest=_cmd_value(dest),
-        backup=_cmd_value(backup), log=_cmd_value(log_path), exe=exe,
-    )
+def write_update_script(path: Path) -> Path:
+    path.write_bytes(_SCRIPT.replace("\n", "\r\n").encode("ascii"))
+    return path
 
 
 def last_update_problem() -> Optional[str]:
@@ -405,10 +410,9 @@ def install_and_restart(staged_app_dir: Path) -> Path:
         raise UpdateError(reason)
     work = updates_dir()
     log_path = work / "update.log"
-    script = work / "apply_update.cmd"
-    script.write_text(build_update_script(
-        os.getpid(), staged_app_dir, install_dir(), work / "previous-version", log_path,
-    ), encoding="utf-8")
+    script = write_update_script(work / "apply_update.cmd")
+    env = update_script_env(os.getpid(), staged_app_dir, install_dir(),
+                            work / "previous-version", log_path)
 
     flags = 0
     if os.name == "nt":
@@ -417,6 +421,7 @@ def install_and_restart(staged_app_dir: Path) -> Path:
     subprocess.Popen(
         ["cmd.exe", "/c", str(script)],
         cwd=tempfile.gettempdir(),   # never hold a handle on the install folder
+        env=env,
         creationflags=flags,
         close_fds=True,
     )

@@ -10,6 +10,7 @@ Features:
 """
 
 import asyncio
+import html
 import inspect
 import logging
 import math
@@ -542,6 +543,10 @@ def show_ascan_viewer(
                 fg = "#166534" if is_r else "#991b1b"
                 prev_t = c_rev.get("calc_thickness_mm")
                 extra = f" · {prev_t:.3f} mm" if prev_t else ""
+                who = c_rev.get("reviewer") or ""
+                when = (c_rev.get("reviewed_at") or "")[:16].replace("T", " ")
+                if who or when:
+                    extra += f" · by {html.escape(who) or 'unknown'} on {when}"
                 with ui.element("div").style("padding:0 22px 8px 22px"):
                     ui.html(
                         f'<span style="display:inline-block;padding:2px 10px;'
@@ -582,6 +587,7 @@ def show_ascan_viewer(
                         front_ns=front_ns,
                         back_ns=back_ns,
                         calc_thickness_mm=thickness,
+                        minimum_mm=fa.minimum_mm or None,
                     )
                     label = "Real" if is_real else "Not Real"
                     notify(f"Marked as {label}: ({s_cell.row_pos}, {s_cell.col_pos})")

@@ -15,6 +15,7 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.utils import get_column_letter
 
 from core.cleanliness import THRESHOLD_GOOD, THRESHOLD_WARNING
+from export.report_info import method_note, provenance
 
 _EXCEL_MAX_ROWS = 1_048_576
 
@@ -91,9 +92,11 @@ def export_to_excel(
     output_path: Path,
     include_details: bool = True,
     session_name: str = "",
+    generated_by: str = "",
 ) -> Path:
     files_data = _clean(files_data)
     session_name = _clean(session_name)
+    generated_by = _clean(generated_by)
     wb = openpyxl.Workbook()
 
     # ══════════════════════════════════════════════════════════════════════
@@ -109,8 +112,11 @@ def export_to_excel(
     ws["A1"].font = Font(bold=True, size=16, color=_PRIMARY)
     ws.merge_cells("A1:H1")
 
-    ws["A2"] = f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+    ws["A2"] = (f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  \u00B7  "
+                f"{provenance(generated_by)}")
     ws["A2"].font = Font(italic=True, color="888888", size=9)
+    ws["A3"] = method_note()
+    ws["A3"].font = Font(italic=True, color="888888", size=9)
 
     # Summary stats row
     n = len(files_data)
@@ -236,7 +242,8 @@ def export_to_excel(
             _section("Pipe Information", [
                 ("Pipe Type",     fd.get("pipe_type", "")),
                 ("Nominal",       f'{_fmt(fd.get("nominal_in"), chr(34), 3)}  ({_fmt(fd.get("nominal_mm"), " mm", 2)})'),
-                ("Min Real",      _fmt(fd.get("minimum_mm_used"), " mm") if fd.get("minimum_mm_used") else "—"),
+                ("Min Real",      _fmt(fd.get("minimum_mm_used"), " mm", 2) if fd.get("minimum_mm_used") else "—"),
+                ("File SHA-256",  fd.get("file_sha256") or "not recorded (uploaded before v2.2.1)"),
             ])
 
             _section("Wall Thickness (mm)", [
@@ -278,7 +285,8 @@ def export_to_excel(
                 }
 
                 with_review = any(c["issue"] == "below_min" for c in cells)
-                heads = ["Row", "Col", "Value (mm)", "Issue"] + (["Review"] if with_review else [])
+                heads = ["Row", "Col", "Value (mm)", "Issue"] + (
+                    ["Review", "Reviewer", "Reviewed", "Measured (mm)"] if with_review else [])
                 for col, h in enumerate(heads, 1):
                     c = wsd.cell(row=row, column=col, value=h)
                     c.font, c.fill, c.alignment, c.border = _HDR_FONT, _HDR_FILL, _CTR, _BORDER
@@ -313,6 +321,11 @@ def export_to_excel(
                         rc.alignment = _LEFT
                         if cell.get("review") == "Real":
                             rc.fill = _GOOD_FILL
+                        if cell.get("review"):
+                            wsd.cell(row=row, column=6, value=cell.get("reviewer") or "")
+                            wsd.cell(row=row, column=7, value=cell.get("reviewed_at") or "")
+                            m = cell.get("measured_mm")
+                            wsd.cell(row=row, column=8, value=f"{m:.3f}" if m else "").alignment = _CTR
                     row += 1
 
                 row += 1
@@ -322,6 +335,9 @@ def export_to_excel(
             wsd.column_dimensions["C"].width = 14
             wsd.column_dimensions["D"].width = 18
             wsd.column_dimensions["E"].width = 14
+            wsd.column_dimensions["F"].width = 16
+            wsd.column_dimensions["G"].width = 17
+            wsd.column_dimensions["H"].width = 14
 
     _no_formulas(wb)
     wb.save(output_path)

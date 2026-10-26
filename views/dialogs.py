@@ -1,6 +1,7 @@
 """Dialog views — upload, file detail, presets management."""
 
 import asyncio
+import hashlib
 import sqlite3
 import html
 import logging
@@ -96,18 +97,19 @@ def show_upload_dialog(state, body_refresh):
             jt = jt or get_joint_types(pt)[0]
             nom = get_nominal(presets, manufacturer, pt, jt)
             stats = calculate_stats_fast(gf.grid_data, nom * MM_PER_INCH, None)
+            sha256 = hashlib.sha256(content).hexdigest()
             fid = add_file(
                 session_id, fname, gf.grid_data,
                 gf.row_labels, gf.col_labels, gf.rows, gf.cols,
                 gf.file_size_kb, manufacturer=manufacturer,
                 pipe_type=pt, joint_type=jt, nominal_in=nom,
-                stats=stats_to_dict(stats),
+                stats=stats_to_dict(stats), file_sha256=sha256,
             )
             return FileAnalysis(
                 filename=fname, grid_file=gf,
                 manufacturer=manufacturer,
                 pipe_type=pt, joint_type=jt, nominal_in=nom,
-                file_id=fid, stats=stats,
+                file_sha256=sha256, file_id=fid, stats=stats,
             ), None
 
         async def _on_upload(e: events.UploadEventArguments):

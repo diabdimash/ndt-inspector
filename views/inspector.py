@@ -15,7 +15,7 @@ from core.presets import (
 )
 from core.storage import (
     rename_session, update_session_meta,
-    update_file, delete_files,
+    update_file, delete_files, current_user,
 )
 from export import export_to_excel, export_to_pdf
 
@@ -51,7 +51,7 @@ def _build_report(builder, data, session_name, suffix):
     tmp = Path(tempfile.mkdtemp(prefix="ndt_export_"))
     try:
         out = tmp / name
-        builder(data, out, session_name=session_name)
+        builder(data, out, session_name=session_name, generated_by=current_user())
         return out.read_bytes(), name
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

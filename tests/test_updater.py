@@ -158,7 +158,7 @@ def test_only_one_download_at_a_time(tmp_path, keys):
 
 
 @pytest.mark.skipif(__import__("os").name != "nt", reason="Windows update script")
-@pytest.mark.parametrize("folder", ["Tools 100%", "Ünïcødé & (x) ^y"])
+@pytest.mark.parametrize("folder", ["Tools 100%", "Ünïcødé & (x) ^y", "中文 — ü!%PATH%"])
 def test_update_script_swaps_build_and_keeps_user_files(tmp_path, monkeypatch, folder):
     """Runs the real .cmd against dummy app folders (no app is started)."""
     import subprocess
@@ -172,13 +172,15 @@ def test_update_script_swaps_build_and_keeps_user_files(tmp_path, monkeypatch, f
     (dest / "my notes.txt").write_text("keep")                  # user file, kept
     script = tmp_path / "apply.cmd"
     log_path = tmp_path / "update.log"
-    script.write_text(updater.build_update_script(
-        999999, new, dest, tmp_path / "backup", log_path, exe=exe), encoding="utf-8")
-    env = dict(__import__("os").environ, NDT_UPDATE_NO_RESTART="1")
+    updater.write_update_script(script)
+    env = updater.update_script_env(999999, new, dest, tmp_path / "backup", log_path, exe=exe)
+    env["NDT_UPDATE_NO_RESTART"] = "1"
     r = subprocess.run(["cmd.exe", "/c", str(script)], env=env, timeout=120)
     assert r.returncode == 0, log_path.read_text(encoding="utf-8", errors="replace")
-    assert (dest / exe).read_bytes() == b"new"
-    assert (dest / "_internal" / "lib.bin").read_bytes() == b"new"
+    why = log_path.read_text(encoding="utf-8", errors="replace") + " FILES: " + repr(sorted(
+        (str(p.relative_to(tmp_path)), p.read_bytes()) for p in tmp_path.rglob("*.exe")))
+    assert (dest / exe).read_bytes() == b"new", why
+    assert (dest / "_internal" / "lib.bin").read_bytes() == b"new", why
     assert not (dest / "_internal" / "stale.bin").exists()
     assert (dest / "my notes.txt").read_text() == "keep"
     assert (tmp_path / "backup" / exe).read_bytes() == b"old"
@@ -205,9 +207,9 @@ def test_update_script_waits_for_running_app_and_cancels_safely(tmp_path):
         (d / exe).write_bytes(tag)
     script = tmp_path / "apply.cmd"
     log_path = tmp_path / "update.log"
-    script.write_text(updater.build_update_script(
-        os.getpid(), new, dest, tmp_path / "backup", log_path, exe=exe), encoding="utf-8")
-    env = dict(os.environ, NDT_UPDATE_NO_RESTART="1", NDT_UPDATE_WAIT_TRIES="2")
+    updater.write_update_script(script)
+    env = updater.update_script_env(os.getpid(), new, dest, tmp_path / "backup", log_path, exe=exe)
+    env.update(NDT_UPDATE_NO_RESTART="1", NDT_UPDATE_WAIT_TRIES="2")
     r = subprocess.run(["cmd.exe", "/c", str(script)], env=env, timeout=60)
     assert r.returncode == 1
     assert (dest / exe).read_bytes() == b"old"
