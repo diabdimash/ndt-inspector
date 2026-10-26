@@ -1,5 +1,6 @@
 """Sessions list view."""
 
+import html
 from datetime import datetime
 from nicegui import ui
 
@@ -42,8 +43,11 @@ def sessions_view(state, body_refresh):
                         value=f"Session {datetime.now().strftime('%b %d %H:%M')}",
                     ).props("outlined").style("width:100%;font-size:1rem")
                     gap(8)
+                    models = get_manufacturers(state.presets)
                     new_mfr = ui.select(
-                        get_manufacturers(state.presets), value=state.manufacturer,
+                        models,
+                        value=state.manufacturer if state.manufacturer in models else
+                        (models[0] if models else None),
                         label="Manufacturer",
                     ).props("outlined").style("width:100%;font-size:1rem")
                     gap(16)
@@ -82,7 +86,7 @@ def sessions_view(state, body_refresh):
                 (", ".join(sorted(mfrs)) if mfrs else "—", "Manufacturers"),
             ]:
                 with ui.element("div").classes("sess-summary-item"):
-                    ui.html(f'<span class="val">{val}</span>')
+                    ui.html(f'<span class="val">{html.escape(val)}</span>')
                     ui.html(f'<span class="lbl">{lbl}</span>')
 
     # ── Empty state ──────────────────────────────────────────────────

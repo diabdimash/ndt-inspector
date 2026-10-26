@@ -10,7 +10,7 @@ from nicegui import ui
 
 from ui_common import notify, badge, qcolor, sep, gap, safe_filename
 from core.presets import (
-    get_manufacturers, get_pipe_types, get_joint_types,
+    manufacturer_options, get_pipe_types, get_joint_types,
     get_nominal, PIPE_TYPE_CODES,
 )
 from core.storage import (
@@ -29,6 +29,20 @@ async def _busy(button, work, *args):
         return await asyncio.to_thread(work, *args)
     finally:
         button.props(remove="loading")
+
+
+async def _exclusive(state, button, work) -> bool:
+    """Like _busy, but only one file-changing operation runs at a time, so two
+    of them can never interleave their writes. False if one was running."""
+    if state.busy:
+        notify("Please wait until the current change has finished", "warning")
+        return False
+    state.busy = True
+    try:
+        await _busy(button, work)
+        return True
+    finally:
+        state.busy = False
 
 
 def _build_report(builder, data, session_name, suffix):
@@ -80,8 +94,11 @@ def inspector_view(state, body_refresh):
 
         ui.label("Model").classes("toolbar-label")
         mfr_sel = ui.select(
-            get_manufacturers(state.presets), value=state.manufacturer,
+            manufacturer_options(state.presets, state.manufacturer), value=state.manufacturer,
         ).props("dense outlined").classes("tb-select")
+        if state.manufacturer not in state.presets:
+            notify(f'Model "{state.manufacturer}" is no longer in Presets. '
+                   "Pick another model or add it back before applying presets.", "warning")
         def _mfr_change(e):
             state.manufacturer = e.value
             if state.session_id:
@@ -112,8 +129,14 @@ def inspector_view(state, body_refresh):
             pt_sel.on_value_change(_pt_change)
 
             async def _apply():
-                targets = state.sel_files if state.sel_count > 0 else state.files
+                # A copy: switching session clears and refills state.files,
+                # and the worker must keep to the files the user chose.
+                targets = list(state.sel_files if state.sel_count > 0 else state.files)
                 if not targets: notify("No files", "warning"); return
+                if state.manufacturer not in state.presets:
+                    notify(f'Model "{state.manufacturer}" has no presets; pick a model first',
+                           "warning")
+                    return
                 pt, jt, mfr = pt_sel.value, jt_sel.value, state.manufacturer
                 nom = get_nominal(state.presets, mfr, pt, jt)
                 def _work():
@@ -125,13 +148,15 @@ def inspector_view(state, body_refresh):
                                         nominal_in=nom, manufacturer=mfr)
                         fa.ensure_grid()
                         fa.recalculate_and_persist()
+                sid = state.session_id
                 try:
-                    await _busy(apply_btn, _work)
-                    notify(f"Applied to {len(targets)} files")
+                    if await _exclusive(state, apply_btn, _work):
+                        notify(f"Applied to {len(targets)} files")
                 except Exception as ex:
                     log.exception("Apply preset failed")
                     notify(f"Apply failed: {ex}", "negative")
-                content_area.refresh()
+                if state.session_id == sid:
+                    content_area.refresh()
             apply_btn = ui.button("Apply", icon="check", on_click=_apply).props(
                 "unelevated color=primary no-caps size=sm"
             ).tooltip("Apply to selected files (or all if none selected)")
@@ -141,9 +166,11 @@ def inspector_view(state, body_refresh):
             ui.label("Bulk Min").classes("toolbar-label")
             min_inp = ui.number(value=0, step=0.1, min=0).props("dense outlined").classes("tb-num")
             async def _set_min():
-                targets = state.sel_files if state.sel_count > 0 else state.files
+                targets = list(state.sel_files if state.sel_count > 0 else state.files)
                 if not targets: notify("No files", "warning"); return
-                val = min_inp.value or 0.0
+                if min_inp.value is None:
+                    notify("Enter a minimum first (0 removes it)", "warning"); return
+                val = min_inp.value
                 def _work():
                     for fa in targets:
                         fa.minimum_mm = val
@@ -151,13 +178,15 @@ def inspector_view(state, body_refresh):
                             update_file(fa.file_id, minimum_mm=val)
                         fa.ensure_grid()
                         fa.recalculate_and_persist()
+                sid = state.session_id
                 try:
-                    await _busy(set_btn, _work)
-                    notify(f"Min set to {val}mm for {len(targets)} files")
+                    if await _exclusive(state, set_btn, _work):
+                        notify(f"Min set to {val}mm for {len(targets)} files")
                 except Exception as ex:
                     log.exception("Bulk min failed")
                     notify(f"Setting minimum failed: {ex}", "negative")
-                content_area.refresh()
+                if state.session_id == sid:
+                    content_area.refresh()
             set_btn = ui.button("Set", on_click=_set_min).props(
                 "unelevated color=primary no-caps size=sm"
             ).tooltip("Set min threshold for selected files (or all)")
@@ -430,12 +459,20 @@ def _render_table(state, tbl_refresh):
                 async def _min_commit(f=fa, inp=min_inp):
                     val = inp.value or 0.0
                     if val == f.minimum_mm: return
+                    if state.busy:
+                        inp.value = f.minimum_mm if f.minimum_mm > 0 else None
+                        notify("Please wait until the current change has finished", "warning")
+                        return
+                    state.busy = True
                     f.minimum_mm = val
                     def _work():
                         if f.file_id: update_file(f.file_id, minimum_mm=val)
                         f.ensure_grid()
                         f.recalculate_and_persist()
-                    await asyncio.to_thread(_work)
+                    try:
+                        await asyncio.to_thread(_work)
+                    finally:
+                        state.busy = False
                     tbl_refresh.refresh()
                 min_inp.on("blur", lambda _, f=fa, inp=min_inp: _min_commit(f, inp))
                 min_inp.on("keydown.enter", lambda _, f=fa, inp=min_inp: _min_commit(f, inp))

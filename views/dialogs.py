@@ -16,7 +16,7 @@ from core.presets import (
     detect_joint_type, add_manufacturer, delete_manufacturer,
     PIPE_TYPE_CODES, BUILT_IN_MANUFACTURERS,
 )
-from core.storage import add_file, update_file, get_cell_reviews, update_ascan_path
+from core.storage import add_file, update_file, get_cell_reviews, update_ascan_path, manufacturer_usage
 
 log = logging.getLogger(__name__)
 
@@ -103,15 +103,19 @@ def show_upload_dialog(state, body_refresh):
             entry = [fname, "pending", "processing…"]
             upload_log.append(entry)
             log_area.refresh()
+            sid = state.session_id
             try:
                 content = e.content.read()
                 fa, err = await asyncio.to_thread(
-                    _process, fname, content, state.session_id, state.manufacturer, state.presets,
+                    _process, fname, content, sid, state.manufacturer, state.presets,
                 )
                 if fa is None:
                     entry[1:] = ["error", err]
                 else:
-                    state.files.append(fa)
+                    # Saved to its own session either way; only show it if
+                    # that session is still the one open.
+                    if state.session_id == sid:
+                        state.files.append(fa)
                     entry[1:] = ["ok", f"{fa.grid_file.rows}×{fa.grid_file.cols}"]
             except Exception as ex:
                 log.exception("Upload of %s failed", fname)
@@ -738,7 +742,7 @@ async def _load_index(path):
 def _paginated_table_with_ascan(cells, fa, detail, nom_mm, viewer_host, on_review_change):
     """Paginated table for below-min cells with A-scan review integration."""
     from views.ascan_viewer import show_ascan_viewer
-    from core.ascan import get_ascan_for_cell
+    from core.ascan import AScanLookupError, find_ascan_for_cell
 
     reviews = detail["reviews"]
     total = len(cells)
@@ -798,13 +802,13 @@ def _paginated_table_with_ascan(cells, fa, detail, nom_mm, viewer_host, on_revie
                         return
                     try:
                         ascan = await asyncio.to_thread(
-                            get_ascan_for_cell, idx, cell.row_pos, cell.col_pos)
+                            find_ascan_for_cell, idx, cell.row_pos, cell.col_pos)
+                    except AScanLookupError as e:
+                        notify(str(e), "warning")
+                        return
                     except Exception as e:
                         log.exception("Reading A-scan failed")
                         notify(f"A-scan error: {e}", "negative")
-                        return
-                    if ascan is None:
-                        notify(f"No A-scan for ({cell.row_pos}, {cell.col_pos})", "warning")
                         return
                     viewer_host.clear()
                     with viewer_host:
@@ -957,6 +961,12 @@ def show_presets_dialog(state):
                                         "padding:12px 0;display:flex;justify-content:flex-end"
                                     ):
                                         def _del_mfr(m=mfr_name):
+                                            used = manufacturer_usage(m)
+                                            if used:
+                                                notify(f"{m} is used by {used} session"
+                                                       f"{'s' if used != 1 else ''} and cannot "
+                                                       "be deleted", "warning")
+                                                return
                                             delete_manufacturer(state.presets, m)
                                             save_presets(state.presets)
                                             content.refresh()

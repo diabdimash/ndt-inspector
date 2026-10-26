@@ -16,7 +16,7 @@ import uuid
 from nicegui import ui
 
 from ui_common import notify, safe_filename
-from core.ascan import AScanData, get_ascan_for_cell
+from core.ascan import AScanData, AScanLookupError, find_ascan_for_cell, get_ascan_for_cell
 from core.storage import upsert_cell_review, delete_cell_review, get_cell_reviews
 
 log = logging.getLogger(__name__)
@@ -432,6 +432,7 @@ def show_ascan_viewer(
     """
     nom_mm = fa.nominal_mm
     nav = {"idx": current_cell_idx}
+    busy = {"saving": False}
     can_nav = all_cells is not None and len(all_cells) > 1
     if reviews is None:
         reviews = get_cell_reviews(fa.file_id) if fa.file_id else {}
@@ -468,20 +469,22 @@ def show_ascan_viewer(
             c_cell = all_cells[c_idx] if all_cells else cell
             c_rev = reviews.get((c_cell.row_idx, c_cell.col_idx))
 
-            c_ascan = ascan
+            # Never fall back to another cell's waveform: if this cell's scan
+            # cannot be found, say so and disable reviewing it.
+            c_ascan, c_error = ascan, None
             if all_cells and ascan_index is not None and c_idx != current_cell_idx:
-                a = get_ascan_for_cell(ascan_index, c_cell.row_pos, c_cell.col_pos)
-                if a:
-                    c_ascan = a
-                else:
-                    notify(f"No A-scan for ({c_cell.row_pos}, {c_cell.col_pos})", "warning")
+                try:
+                    c_ascan = find_ascan_for_cell(ascan_index, c_cell.row_pos, c_cell.col_pos)
+                except AScanLookupError as e:
+                    c_ascan, c_error = None, str(e)
 
             c_uid = uuid.uuid4().hex[:8]
             c_init_front = c_rev.get("front_ns") if c_rev else None
             c_init_back = c_rev.get("back_ns") if c_rev else None
 
             # Update header
-            _header_el.set_content(_header_html(c_cell, nom_mm, c_idx, len(all_cells) if all_cells else 0))
+            _header_el.set_content(_header_html(
+                c_cell, nom_mm, c_idx, len(all_cells) if all_cells else 0, c_ascan))
 
             # ── Graph area with nav arrows on sides ─────────────
             with ui.element("div").style(
@@ -501,7 +504,15 @@ def show_ascan_viewer(
 
                 # Graph
                 with ui.element("div").style("flex:1;min-width:0;display:flex;justify-content:center"):
-                    ui.html(_build_svg_html(c_ascan, c_uid, c_init_front, c_init_back))
+                    if c_ascan is not None:
+                        ui.html(_build_svg_html(c_ascan, c_uid, c_init_front, c_init_back))
+                    else:
+                        with ui.element("div").style(
+                            "height:275px;display:flex;flex-direction:column;align-items:center;"
+                            "justify-content:center;gap:8px;color:#991b1b;text-align:center;padding:0 30px"
+                        ):
+                            ui.icon("report_problem").style("font-size:34px")
+                            ui.label(c_error or "No A-scan for this cell")
 
                 # Right arrow
                 if can_nav:
@@ -513,6 +524,13 @@ def show_ascan_viewer(
                     ).tooltip("Next cell")
                 else:
                     ui.element("div").style("width:40px;flex-shrink:0")
+
+            if c_ascan is not None and not c_ascan.header.velocity_from_file:
+                with ui.element("div").style("padding:0 22px 6px 22px"):
+                    ui.label(
+                        f"Velocity not found in the A-scan file, using the default "
+                        f"{c_ascan.header.velocity_mps:g} m/s. Thickness readings may be off."
+                    ).style("font-size:.8rem;color:#92400e")
 
             # Previous review — small badge
             if c_rev:
@@ -532,6 +550,9 @@ def show_ascan_viewer(
 
             # ── Save review handler ─────────────────────────────
             async def _save_review(is_real: bool, s_uid=c_uid, s_cell=c_cell):
+                if busy["saving"]:   # a double-click must not skip the next cell
+                    return
+                busy["saving"] = True
                 try:
                     result = await ui.run_javascript(
                         f'(function(){{'
@@ -571,6 +592,8 @@ def show_ascan_viewer(
                 except Exception as e:
                     log.exception("Saving review failed")
                     notify(f"Error saving: {e}", "negative")
+                finally:
+                    busy["saving"] = False
 
             def _clear_review(s_cell=c_cell):
                 delete_cell_review(fa.file_id, s_cell.row_idx, s_cell.col_idx)
@@ -589,7 +612,7 @@ def show_ascan_viewer(
                     await ui.run_javascript(_png_download_js(a_uid, fn))
                     notify(f"Downloading {fn}")
 
-                ui.button(icon="image", on_click=_save_png).props(
+                png_btn = ui.button(icon="image", on_click=_save_png).props(
                     "flat dense round size=sm color=grey-7"
                 ).tooltip("Save as PNG")
 
@@ -600,19 +623,24 @@ def show_ascan_viewer(
 
                 ui.element("div").style("flex:1")
 
-                ui.button("Not Real", icon="cancel",
-                          on_click=lambda: _save_review(False)).props(
+                not_real_btn = ui.button("Not Real", icon="cancel",
+                                         on_click=lambda: _save_review(False)).props(
                     "outline color=red no-caps size=md"
                 ).style("font-size:.9rem;min-width:110px")
 
-                ui.button("Real", icon="check_circle",
-                          on_click=lambda: _save_review(True)).props(
+                real_btn = ui.button("Real", icon="check_circle",
+                                     on_click=lambda: _save_review(True)).props(
                     "unelevated color=green no-caps size=md"
                 ).style("font-size:.9rem;min-width:110px")
 
+                if c_ascan is None:   # nothing to judge without the waveform
+                    for b in (png_btn, not_real_btn, real_btn):
+                        b.disable()
+
             # Inject cursor JS
-            js_code = _build_cursor_js(c_uid, c_ascan, c_init_front, c_init_back)
-            ui.timer(0.2, lambda jsc=js_code: ui.run_javascript(jsc), once=True)
+            if c_ascan is not None:
+                js_code = _build_cursor_js(c_uid, c_ascan, c_init_front, c_init_back)
+                ui.timer(0.2, lambda jsc=js_code: ui.run_javascript(jsc), once=True)
 
         # Navigation
         def _navigate(direction):
@@ -632,17 +660,19 @@ def show_ascan_viewer(
     dlg.open()
 
 
-def _header_html(cell, nom_mm, idx, total):
-    """Clean header: cell ID, value, counter."""
+def _header_html(cell, nom_mm, idx, total, ascan=None):
+    """Clean header: cell ID, value, counter, and which scan is shown."""
     from html import escape
     nav_txt = f'<span style="opacity:.5;margin-left:8px">{idx + 1} / {total}</span>' if total > 0 else ""
+    scan_txt = (f' \u00B7 A-scan at X={ascan.x_pos:g}, Y={ascan.y_pos:g}'
+                if ascan is not None else ' \u00B7 no A-scan')
     return (
         f'<div style="line-height:1.35">'
         f'<span style="font-size:1.05rem;font-weight:600">'
         f'Cell ({escape(str(cell.row_pos))}, {escape(str(cell.col_pos))})</span>'
         f'{nav_txt}'
         f'<div style="font-size:.8rem;opacity:.55;margin-top:1px">'
-        f'Value: {cell.value:.3f} mm \u00B7 Nominal: {nom_mm:.1f} mm</div>'
+        f'Value: {cell.value:.3f} mm \u00B7 Nominal: {nom_mm:.1f} mm{scan_txt}</div>'
         f'</div>'
     )
 

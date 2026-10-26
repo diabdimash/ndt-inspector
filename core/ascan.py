@@ -33,6 +33,7 @@ class AScanHeader:
     gate_width_ns: float = 0.0            # ns
     num_samples: int = 392
     probe_delay_us: float = 0.0           # µs
+    velocity_from_file: bool = False      # False → the default above is used
 
 
 @dataclass
@@ -101,42 +102,58 @@ class AScanData:
 
 _NUM = r"-?[\d.]+"
 
-_RE_VELOCITY = re.compile(r"Velocity\s+([\d.]+)\s*m/s", re.IGNORECASE)
-_RE_SAMPLE_RATE = re.compile(r"Sample Rate\s+([\d,]+)\s*Hz", re.IGNORECASE)
-_RE_GATE_START = re.compile(r"Gate Start\s+(-?[\d,.]+)\s*ns", re.IGNORECASE)
-_RE_GATE_WIDTH = re.compile(r"Gate Width\s+([\d,.]+)\s*ns", re.IGNORECASE)
+_HNUM = r"(-?[\d][\d,.]*)"
+_RE_VELOCITY = re.compile(rf"Velocity\s+{_HNUM}\s*m/s", re.IGNORECASE)
+_RE_SAMPLE_RATE = re.compile(rf"Sample Rate\s+{_HNUM}\s*Hz", re.IGNORECASE)
+_RE_GATE_START = re.compile(rf"Gate Start\s+{_HNUM}\s*ns", re.IGNORECASE)
+_RE_GATE_WIDTH = re.compile(rf"Gate Width\s+{_HNUM}\s*ns", re.IGNORECASE)
 _RE_NUM_SAMPLES = re.compile(r"Number of samples\s+(\d+)", re.IGNORECASE)
-_RE_PROBE_DELAY = re.compile(r"Probe Delay\s+([\d.]+)", re.IGNORECASE)
+_RE_PROBE_DELAY = re.compile(rf"Probe Delay\s+{_HNUM}", re.IGNORECASE)
 _RE_POSITION = re.compile(
     rf"X Position\s*=\s*({_NUM})\s*,\s*Y Position\s*=\s*({_NUM})"
 )
+_THOUSANDS = re.compile(r"^-?\d{1,3}(,\d{3})+(\.\d+)?$")
+
+
+def _header_number(text: str) -> float:
+    """'5,920' → 5920, '25,000,000' → 25e6, '1,25' → 1.25, '5920.5' → 5920.5."""
+    s = text.strip().rstrip(".,")
+    if _THOUSANDS.match(s):
+        return float(s.replace(",", ""))
+    if "," in s and "." not in s:
+        return float(s.replace(",", "."))   # decimal comma
+    return float(s.replace(",", ""))
 
 
 def _parse_header_line(line: str, header: AScanHeader):
     """Try to extract header fields from a single line."""
-    m = _RE_VELOCITY.search(line)
-    if m:
-        header.velocity_mps = float(m.group(1))
-        return
-    m = _RE_SAMPLE_RATE.search(line)
-    if m:
-        header.sample_rate_hz = float(m.group(1).replace(",", ""))
-        return
-    m = _RE_GATE_START.search(line)
-    if m:
-        header.gate_start_ns = float(m.group(1).replace(",", ""))
-        return
-    m = _RE_GATE_WIDTH.search(line)
-    if m:
-        header.gate_width_ns = float(m.group(1).replace(",", ""))
-        return
-    m = _RE_NUM_SAMPLES.search(line)
-    if m:
-        header.num_samples = int(m.group(1))
-        return
-    m = _RE_PROBE_DELAY.search(line)
-    if m:
-        header.probe_delay_us = float(m.group(1))
+    try:
+        m = _RE_VELOCITY.search(line)
+        if m:
+            header.velocity_mps = _header_number(m.group(1))
+            header.velocity_from_file = True
+            return
+        m = _RE_SAMPLE_RATE.search(line)
+        if m:
+            header.sample_rate_hz = _header_number(m.group(1))
+            return
+        m = _RE_GATE_START.search(line)
+        if m:
+            header.gate_start_ns = _header_number(m.group(1))
+            return
+        m = _RE_GATE_WIDTH.search(line)
+        if m:
+            header.gate_width_ns = _header_number(m.group(1))
+            return
+        m = _RE_NUM_SAMPLES.search(line)
+        if m:
+            header.num_samples = int(m.group(1))
+            return
+        m = _RE_PROBE_DELAY.search(line)
+        if m:
+            header.probe_delay_us = _header_number(m.group(1))
+    except ValueError:
+        log.warning("Unreadable A-scan header line: %r", line[:120])
 
 
 def _detect_encoding(path: Path) -> str:
@@ -356,23 +373,53 @@ def find_nearest_position(
     return best
 
 
-def get_ascan_for_cell(index, row_label, col_label):
-    """A-scan nearest to a grid cell: row label → Y position, column label → X."""
+class AScanLookupError(Exception):
+    """No A-scan can be matched to a grid cell (the message says why)."""
+
+
+def _axis_tolerance(values: List[float]) -> float:
+    """Half the typical spacing of the scan raster along one axis."""
+    steps = sorted(b - a for a, b in zip(values, values[1:]) if b - a > 1e-9)
+    if not steps:
+        return 0.5
+    return steps[len(steps) // 2] / 2 + 1e-6
+
+
+def find_ascan_for_cell(index: AScanIndex, row_label, col_label) -> AScanData:
+    """A-scan for a grid cell: row label → Y position, column label → X.
+
+    Raises AScanLookupError when the labels are not positions, or when no
+    scan lies within half a raster step of the cell, so a waveform from
+    somewhere else is never shown in its place.
+    """
     try:
         target_y = float(row_label)
-    except (ValueError, TypeError):
-        target_y = 0.0
-    try:
         target_x = float(col_label)
     except (ValueError, TypeError):
-        target_x = 0.0
+        raise AScanLookupError(
+            f"Cell ({row_label}, {col_label}) has no numeric position, "
+            "so its A-scan cannot be located")
 
     pos = find_nearest_position(index, target_x, target_y)
     if pos is None:
-        return None
+        raise AScanLookupError("The A-scan file has no positions")
 
-    offset = index.positions.get(pos)
-    if offset is None:
-        return None
+    tol_x, tol_y = _axis_tolerance(index.x_positions), _axis_tolerance(index.y_positions)
+    if abs(pos[0] - target_x) > tol_x or abs(pos[1] - target_y) > tol_y:
+        raise AScanLookupError(
+            f"No A-scan near cell ({row_label}, {col_label}); the nearest is at "
+            f"X={pos[0]:g}, Y={pos[1]:g}. Check that this is the A-scan file for this grid.")
 
-    return read_ascan(index.filepath, offset, index.header, index.encoding)
+    ascan = read_ascan(index.filepath, index.positions[pos], index.header, index.encoding)
+    if ascan is None:
+        raise AScanLookupError(f"Could not read the A-scan at X={pos[0]:g}, Y={pos[1]:g}")
+    return ascan
+
+
+def get_ascan_for_cell(index, row_label, col_label) -> Optional[AScanData]:
+    """Like find_ascan_for_cell, but returns None instead of raising."""
+    try:
+        return find_ascan_for_cell(index, row_label, col_label)
+    except AScanLookupError as e:
+        log.info("%s", e)
+        return None

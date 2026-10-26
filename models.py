@@ -187,6 +187,7 @@ class PageState:
         self.session_id: str = ""
         self.session_name: str = ""
         self.view: str = "sessions"
+        self.busy: bool = False   # a bulk change to files is running
 
     def restore(self, session_id: str) -> bool:
         meta = get_session(session_id)

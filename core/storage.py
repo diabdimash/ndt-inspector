@@ -295,6 +295,17 @@ def list_sessions() -> List[Dict]:
     ]
 
 
+def manufacturer_usage(name: str) -> int:
+    """Number of sessions that use a manufacturer (model), directly or via a file."""
+    conn = _get_conn()
+    r = conn.execute(
+        "SELECT COUNT(*) FROM sessions s WHERE s.manufacturer=? "
+        "OR EXISTS (SELECT 1 FROM files f WHERE f.session_id=s.id AND f.manufacturer=?)",
+        (name, name),
+    ).fetchone()
+    return r[0]
+
+
 def get_session(session_id: str) -> Optional[Dict]:
     """Get session metadata only (no files)."""
     conn = _get_conn()

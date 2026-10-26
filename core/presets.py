@@ -114,6 +114,16 @@ def get_manufacturers(presets: Dict) -> List[str]:
     return list(presets.keys())
 
 
+def manufacturer_options(presets: Dict, current: Optional[str]) -> List[str]:
+    """Dropdown options that always include ``current``, even if that model
+    has since been removed from the presets (a dropdown whose value is not
+    among its options fails to render)."""
+    options = get_manufacturers(presets)
+    if current and current not in options:
+        options.append(current)
+    return options
+
+
 def get_pipe_types() -> List[str]:
     return ["Main Tube", "Choke/Kill Line", "Booster Line"]
 

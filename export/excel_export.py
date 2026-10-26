@@ -11,6 +11,7 @@ from typing import List, Dict, Any
 
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.utils import get_column_letter
 
 from core.cleanliness import THRESHOLD_GOOD, THRESHOLD_WARNING
@@ -63,12 +64,36 @@ def _count_pct(count, pct):
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
+def _clean(obj: Any) -> Any:
+    """Remove characters Excel cannot store (they would abort the export)."""
+    if isinstance(obj, str):
+        return ILLEGAL_CHARACTERS_RE.sub("", obj)
+    if isinstance(obj, dict):
+        return {k: _clean(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_clean(v) for v in obj]
+    return obj
+
+
+def _no_formulas(wb) -> None:
+    """Store every text cell as text. openpyxl turns any string starting with
+    '=' into a live formula, and file names, labels and session names come
+    from users' files; this report never contains real formulas."""
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for c in row:
+                if c.data_type == "f":
+                    c.data_type = "s"
+
+
 def export_to_excel(
     files_data: List[Dict[str, Any]],
     output_path: Path,
     include_details: bool = True,
     session_name: str = "",
 ) -> Path:
+    files_data = _clean(files_data)
+    session_name = _clean(session_name)
     wb = openpyxl.Workbook()
 
     # ══════════════════════════════════════════════════════════════════════
@@ -298,5 +323,6 @@ def export_to_excel(
             wsd.column_dimensions["D"].width = 18
             wsd.column_dimensions["E"].width = 14
 
+    _no_formulas(wb)
     wb.save(output_path)
     return output_path
