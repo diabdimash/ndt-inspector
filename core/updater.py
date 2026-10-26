@@ -27,10 +27,12 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.parse
 import urllib.request
 import zipfile
@@ -64,15 +66,23 @@ class UpdateInfo:
 
 # ── Versions ─────────────────────────────────────────────────────────────────
 
+_VERSION_RE = re.compile(r"^\s*[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-.]?([A-Za-z]+)\.?(\d*))?")
+
+
 def parse_version(v: str) -> tuple:
-    """'v2.10.1' → (2, 10, 1). Non-numeric parts sort as 0."""
-    parts = []
-    for p in v.strip().lstrip("vV").split("."):
-        digits = "".join(ch for ch in p if ch.isdigit())
-        parts.append(int(digits) if digits else 0)
-    while len(parts) < 3:
-        parts.append(0)
-    return tuple(parts)
+    """Sortable version key: 'v2.10.1' → (2, 10, 1, 1, 0).
+
+    A pre-release ('2.2.0-rc1', '2.2.0b2') sorts before its release:
+    '2.2.0-rc1' → (2, 2, 0, 0, 1). Unparseable versions sort lowest.
+    """
+    m = _VERSION_RE.match(v or "")
+    if not m:
+        return (0, 0, 0, 0, 0)
+    major, minor, patch = (int(x) if x else 0 for x in m.group(1, 2, 3))
+    pre_tag, pre_num = m.group(4), m.group(5)
+    if pre_tag:
+        return (major, minor, patch, 0, int(pre_num) if pre_num else 0)
+    return (major, minor, patch, 1, 0)
 
 
 def is_newer(candidate: str, current: str) -> bool:
@@ -175,11 +185,28 @@ def updates_dir() -> Path:
     return d
 
 
+_DOWNLOAD_LOCK = threading.Lock()
+
+
 def download_update(
     info: UpdateInfo,
     progress: Optional[Callable[[int, int], None]] = None,
+    cancel: Optional[threading.Event] = None,
 ) -> Path:
-    """Download, verify and unpack a release. Returns the staged app folder."""
+    """Download, verify and unpack a release. Returns the staged app folder.
+
+    Only one download runs at a time (a second call raises UpdateError
+    instead of wiping the first one's files); setting ``cancel`` stops it.
+    """
+    if not _DOWNLOAD_LOCK.acquire(blocking=False):
+        raise UpdateError("An update is already being downloaded")
+    try:
+        return _download_locked(info, progress, cancel)
+    finally:
+        _DOWNLOAD_LOCK.release()
+
+
+def _download_locked(info, progress, cancel) -> Path:
     work = updates_dir()
     for old in work.iterdir():  # leftovers from earlier updates
         shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
@@ -190,6 +217,8 @@ def download_update(
     try:
         with _open(info.url) as src, open(zip_path, "wb") as dst:
             while True:
+                if cancel is not None and cancel.is_set():
+                    raise UpdateError("Download cancelled")
                 chunk = src.read(1024 * 256)
                 if not chunk:
                     break
@@ -198,7 +227,11 @@ def download_update(
                 done += len(chunk)
                 if progress:
                     progress(done, info.size)
+    except UpdateError:
+        zip_path.unlink(missing_ok=True)
+        raise
     except Exception as e:
+        zip_path.unlink(missing_ok=True)
         raise UpdateError(f"Download failed: {e}") from e
 
     if done != info.size or h.hexdigest() != info.sha256:
@@ -264,10 +297,13 @@ def can_install() -> Optional[str]:
 
 # Only the exe and its _internal folder are replaced, so anything else a
 # user keeps in the app folder is left alone. "ping" is the delay because
-# "timeout" needs an interactive console.
+# "timeout" needs an interactive console. Every path is written with % doubled
+# (cmd would otherwise expand "100%" in "C:\Tools 100%\..." as a variable).
 _SCRIPT = r"""@echo off
-chcp 65001 >nul
+"%SystemRoot%\System32\chcp.com" 65001 >nul
 setlocal
+rem Windows tools by full path: another "find" (e.g. Git's) may come first on PATH
+set "SYS=%SystemRoot%\System32"
 set "PID={pid}"
 set "NEW={new}"
 set "DEST={dest}"
@@ -275,48 +311,88 @@ set "BACKUP={backup}"
 set "LOG={log}"
 echo [%date% %time%] Updating "%DEST%" from "%NEW%" > "%LOG%"
 
-rem Wait (max ~2 minutes) for the running app to exit
+rem Wait (max ~2 minutes) until this copy and any other running copy of the
+rem app have exited: their open files would block the copy.
 set /a TRIES=0
 :wait
-tasklist /FI "PID eq %PID%" /NH 2>nul | find /I "{exe}" >nul
+"%SYS%\tasklist.exe" /FI "PID eq %PID%" /NH 2>nul | "%SYS%\find.exe" /I "{exe}" >nul
+if not errorlevel 1 goto still_running
+"%SYS%\tasklist.exe" /FI "IMAGENAME eq {exe}" /NH 2>nul | "%SYS%\find.exe" /I "{exe}" >nul
 if errorlevel 1 goto go
+:still_running
 set /a TRIES+=1
-if %TRIES% GEQ 120 goto timeout
-ping -n 2 127.0.0.1 >nul
+if not defined NDT_UPDATE_WAIT_TRIES set "NDT_UPDATE_WAIT_TRIES=120"
+if %TRIES% GEQ %NDT_UPDATE_WAIT_TRIES% goto timeout
+"%SYS%\PING.EXE" -n 2 127.0.0.1 >nul
 goto wait
 
 :go
-robocopy "%DEST%\_internal" "%BACKUP%\_internal" /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NP >> "%LOG%"
+"%SYS%\robocopy.exe" "%DEST%\_internal" "%BACKUP%\_internal" /MIR /R:3 /W:1 /NFL /NDL /NJH /NJS /NP >> "%LOG%"
 if errorlevel 8 goto fail_backup
 copy /Y "%DEST%\{exe}" "%BACKUP%\{exe}" >> "%LOG%"
 if errorlevel 1 goto fail_backup
 
-robocopy "%NEW%\_internal" "%DEST%\_internal" /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >> "%LOG%"
+"%SYS%\robocopy.exe" "%NEW%\_internal" "%DEST%\_internal" /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >> "%LOG%"
 if errorlevel 8 goto rollback
 copy /Y "%NEW%\{exe}" "%DEST%\{exe}" >> "%LOG%"
 if errorlevel 1 goto rollback
 
 echo [%date% %time%] Update installed >> "%LOG%"
-start "" "%DEST%\{exe}"
+call :restart
 rmdir /S /Q "%NEW%" 2>nul
 exit /b 0
 
 :rollback
-echo [%date% %time%] Copy failed, restoring backup >> "%LOG%"
-robocopy "%BACKUP%\_internal" "%DEST%\_internal" /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >> "%LOG%"
+echo [%date% %time%] UPDATE FAILED: copy failed, previous version restored >> "%LOG%"
+"%SYS%\robocopy.exe" "%BACKUP%\_internal" "%DEST%\_internal" /MIR /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >> "%LOG%"
 copy /Y "%BACKUP%\{exe}" "%DEST%\{exe}" >> "%LOG%"
-start "" "%DEST%\{exe}"
+call :restart
 exit /b 1
 
 :fail_backup
-echo [%date% %time%] Could not back up the current version, update cancelled >> "%LOG%"
-start "" "%DEST%\{exe}"
+echo [%date% %time%] UPDATE FAILED: could not back up the current version, update cancelled >> "%LOG%"
+call :restart
 exit /b 1
 
 :timeout
-echo [%date% %time%] App did not exit, update cancelled >> "%LOG%"
+echo [%date% %time%] UPDATE FAILED: NDT Inspector was still running, update cancelled >> "%LOG%"
+call :restart
 exit /b 1
+
+:restart
+if not defined NDT_UPDATE_NO_RESTART start "" "%DEST%\{exe}"
+exit /b 0
 """
+
+
+def _cmd_value(text: str) -> str:
+    return str(text).replace("%", "%%")
+
+
+def build_update_script(pid: int, new: Path, dest: Path, backup: Path, log_path: Path,
+                        exe: str = APP_EXE) -> str:
+    """The .cmd text that swaps ``dest`` for ``new`` once process ``pid`` exits."""
+    return _SCRIPT.format(
+        pid=pid, new=_cmd_value(new), dest=_cmd_value(dest),
+        backup=_cmd_value(backup), log=_cmd_value(log_path), exe=exe,
+    )
+
+
+def last_update_problem() -> Optional[str]:
+    """If the last update attempt failed, its message (reported only once)."""
+    log_path = updates_dir() / "update.log"
+    try:
+        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    failed = [ln for ln in lines if "UPDATE FAILED:" in ln]
+    if not failed:
+        return None
+    try:
+        log_path.replace(log_path.with_name("update.last.log"))
+    except OSError:
+        pass
+    return failed[-1].split("UPDATE FAILED:", 1)[1].strip()
 
 
 def install_and_restart(staged_app_dir: Path) -> Path:
@@ -330,13 +406,8 @@ def install_and_restart(staged_app_dir: Path) -> Path:
     work = updates_dir()
     log_path = work / "update.log"
     script = work / "apply_update.cmd"
-    script.write_text(_SCRIPT.format(
-        pid=os.getpid(),
-        new=str(staged_app_dir),
-        dest=str(install_dir()),
-        backup=str(work / "previous-version"),
-        log=str(log_path),
-        exe=APP_EXE,
+    script.write_text(build_update_script(
+        os.getpid(), staged_app_dir, install_dir(), work / "previous-version", log_path,
     ), encoding="utf-8")
 
     flags = 0

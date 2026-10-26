@@ -1,66 +1,155 @@
 """
-Starting and stopping the packaged app.
+Starting, stopping and guarding the packaged app.
 
 The packaged app has no console window, so:
   - it stops by itself once the last browser tab has been closed for a short
     while (a page reload reconnects well within the grace period),
   - the header has a Quit button,
   - starting it while it is already running just opens the running copy
-    instead of starting a second server.
+    instead of starting a second server (a per-log-on mutex closes the race
+    between two quick double-clicks).
+
+The local server only answers this browser: requests must carry the
+per-launch access key (given to the browser once in the URL, then kept in
+an HttpOnly cookie) and a localhost Host header. Other users on a shared
+Windows server, and web pages trying to reach 127.0.0.1, are refused.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import secrets
+import socket
 import time
 import urllib.request
+import webbrowser
 from pathlib import Path
 from typing import Optional
 
 from nicegui import app, background_tasks, ui
-
-from ui_common import new_dialog
-from starlette.responses import PlainTextResponse
+from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
 from core.paths import get_data_dir
+from ui_common import new_dialog
 
 log = logging.getLogger(__name__)
 
 PING_PATH = "/_ndt/ping"
 PING_TEXT = "ndt-inspector"
+COOKIE = "ndt_key"
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 
 # Seconds without any open tab before the app stops. Overridable for tests.
 STOP_AFTER_LAST_TAB = int(os.environ.get("NDT_IDLE_STOP_SECONDS") or 20)
 # If the browser never connects (e.g. it failed to open), stop after this.
 STOP_IF_NEVER_CONNECTED = 180
 
+_mutex_handle = None   # held for the life of the process
+
 
 def _instance_file() -> Path:
     return get_data_dir() / "running.json"
 
 
-def running_instance_url() -> Optional[str]:
-    """URL of an NDT Inspector already running on this PC, if any."""
-    try:
-        info = json.loads(_instance_file().read_text(encoding="utf-8"))
-        url = f"http://127.0.0.1:{int(info['port'])}"
-        with urllib.request.urlopen(url + PING_PATH, timeout=1.5) as r:
-            if r.read().decode("utf-8", "replace").strip() == PING_TEXT:
-                return url
-    except Exception:
-        pass
-    return None
+def acquire_single_instance() -> bool:
+    """True if this is the only starting/running copy in this Windows log-on
+    session (named mutex in the per-session Local namespace)."""
+    global _mutex_handle
+    if os.name != "nt":
+        return True
+    import ctypes
+    digest = hashlib.sha1(str(get_data_dir()).lower().encode()).hexdigest()[:16]
+    name = "Local\\NDTInspector-" + digest
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    handle = kernel32.CreateMutexW(None, False, name)
+    already = ctypes.GetLastError() == 183   # ERROR_ALREADY_EXISTS
+    if not handle:
+        return True   # cannot tell; the instance-file check still applies
+    if already:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+        return False
+    _mutex_handle = handle
+    return True
 
 
-def install(port: int, auto_stop: bool):
-    """Register the ping route, the instance file and the idle watchdog."""
+def running_instance_url(wait_seconds: float = 0) -> Optional[str]:
+    """Browser URL (with access key) of the copy already running for this
+    user, if it answers with the identity recorded in its instance file."""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            info = json.loads(_instance_file().read_text(encoding="utf-8"))
+            base = f"http://127.0.0.1:{int(info['port'])}"
+            with urllib.request.urlopen(base + PING_PATH, timeout=1.5) as r:
+                answer = r.read().decode("utf-8", "replace").strip()
+            if answer == f"{PING_TEXT}:{info['instance']}":
+                key = info.get("key") or ""
+                return f"{base}/" + (f"?key={key}" if key else "")
+        except Exception:
+            pass
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.5)
+
+
+def _hostname(host: str) -> str:
+    host = (host or "").strip().lower()
+    if host.startswith("["):                 # [::1]:8090
+        return host.split("]")[0] + "]"
+    return host.rsplit(":", 1)[0]
+
+
+def check_request(host: str, path: str, cookie_key: Optional[str],
+                  query_key: Optional[str], key: Optional[str]) -> str:
+    """Decide a request: 'allow', 'login' (valid key in the URL: set the
+    cookie), 'forbidden_host' or 'forbidden'. ``key`` None disables the key
+    check (development); the Host check always applies."""
+    if _hostname(host) not in LOCAL_HOSTS:
+        return "forbidden_host"
+    if path == PING_PATH or key is None:
+        return "allow"
+    if cookie_key and secrets.compare_digest(cookie_key, key):
+        return "allow"
+    if query_key and secrets.compare_digest(query_key, key):
+        return "login"
+    return "forbidden"
+
+
+_FORBIDDEN_PAGE = (
+    "<!doctype html><meta charset=utf-8><title>NDT Inspector</title>"
+    "<div style='font-family:system-ui,sans-serif;max-width:440px;margin:15vh auto;"
+    "text-align:center;color:#334155'><h2 style='color:#1e3a5f'>NDT Inspector</h2>"
+    "<p>Open NDT Inspector from its shortcut on this computer.</p></div>"
+)
+
+
+def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
+    """Register the guard, ping route, instance file and idle watchdog."""
     connected = set()
     state = {"since": time.monotonic(), "ever": False}
+    key = secrets.token_urlsafe(24) if require_key else None
+    instance = secrets.token_hex(8)
+
+    @app.middleware("http")
+    async def _guard(request, call_next):
+        decision = check_request(request.headers.get("host", ""), request.url.path,
+                                 request.cookies.get(COOKIE), request.query_params.get("key"), key)
+        if decision == "allow":
+            return await call_next(request)
+        if decision == "login":   # drop the key from the address bar
+            resp = RedirectResponse(request.url.path, status_code=303)
+            resp.set_cookie(COOKIE, key, httponly=True, samesite="strict")
+            return resp
+        if decision == "forbidden_host":
+            return PlainTextResponse("Forbidden", status_code=403)
+        return HTMLResponse(_FORBIDDEN_PAGE, status_code=403)
 
     @app.get(PING_PATH)
     def _ping():
-        return PlainTextResponse(PING_TEXT)
+        return PlainTextResponse(f"{PING_TEXT}:{instance}")
 
     def _on_connect(client):
         connected.add(client.id)
@@ -85,14 +174,27 @@ def install(port: int, auto_stop: bool):
                 app.shutdown()
                 return
 
+    async def _open_browser_when_ready():
+        url = f"http://127.0.0.1:{port}/" + (f"?key={key}" if key else "")
+        for _ in range(100):   # wait until the server accepts connections
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                    break
+            except OSError:
+                await asyncio.sleep(0.1)
+        webbrowser.open(url)
+
     def _startup():
         try:
-            _instance_file().write_text(
-                json.dumps({"pid": os.getpid(), "port": port}), encoding="utf-8")
+            _instance_file().write_text(json.dumps(
+                {"pid": os.getpid(), "port": port, "instance": instance, "key": key or ""}),
+                encoding="utf-8")
         except OSError as e:
             log.warning("Could not write instance file: %s", e)
         if auto_stop:
             background_tasks.create(_watchdog(), name="idle-stop")
+        if open_browser:
+            background_tasks.create(_open_browser_when_ready(), name="open-browser")
 
     def _shutdown():
         try:

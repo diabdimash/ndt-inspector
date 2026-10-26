@@ -46,11 +46,19 @@ def _release(tmp_path, priv, version="9.0.0", files=None, url=None, tamper=False
 
 
 def test_versions():
-    assert updater.parse_version("v2.10.1") == (2, 10, 1)
-    assert updater.parse_version("2.1") == (2, 1, 0)
+    assert updater.parse_version("v2.10.1")[:3] == (2, 10, 1)
+    assert updater.parse_version("2.1")[:3] == (2, 1, 0)
     assert updater.is_newer("2.10.0", "2.9.9")
     assert not updater.is_newer("2.1.0", "2.1")
     assert not updater.is_newer("2.0.9", "2.1.0")
+
+
+def test_pre_releases_sort_before_their_release():
+    assert updater.is_newer("2.2.0", "2.2.0-rc1")          # rc users get the release
+    assert updater.is_newer("2.2.0-rc2", "2.2.0-rc1")
+    assert updater.is_newer("2.2.0-rc1", "2.1.9")
+    assert not updater.is_newer("2.2.0-rc1", "2.2.0")
+    assert updater.is_newer("2.2.10", "2.2.9-beta3")       # digits are not glued together
 
 
 def test_check_finds_newer_signed_release(tmp_path, keys):
@@ -127,3 +135,80 @@ def test_install_refused_when_running_from_source():
     assert "packaged app" in updater.can_install()
     with pytest.raises(updater.UpdateError):
         updater.install_and_restart(updater.updates_dir())
+
+
+def test_cancel_stops_download_and_cleans_up(tmp_path, keys):
+    import threading
+    info = updater.check_for_update("2.1.0", str(_release(tmp_path, keys[0])))
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(updater.UpdateError, match="cancelled"):
+        updater.download_update(info, cancel=cancel)
+    assert not list(updater.updates_dir().glob("*.zip"))
+
+
+def test_only_one_download_at_a_time(tmp_path, keys):
+    info = updater.check_for_update("2.1.0", str(_release(tmp_path, keys[0])))
+    assert updater._DOWNLOAD_LOCK.acquire(blocking=False)
+    try:
+        with pytest.raises(updater.UpdateError, match="already"):
+            updater.download_update(info)
+    finally:
+        updater._DOWNLOAD_LOCK.release()
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows update script")
+@pytest.mark.parametrize("folder", ["Tools 100%", "Ünïcødé & (x) ^y"])
+def test_update_script_swaps_build_and_keeps_user_files(tmp_path, monkeypatch, folder):
+    """Runs the real .cmd against dummy app folders (no app is started)."""
+    import subprocess
+    exe = "NDTTestApp.exe"   # nothing by this name runs, so the script does not wait
+    dest, new = tmp_path / folder / "app", tmp_path / "new"
+    for d, tag in ((dest, b"old"), (new, b"new")):
+        (d / "_internal").mkdir(parents=True)
+        (d / exe).write_bytes(tag)
+        (d / "_internal" / "lib.bin").write_bytes(tag)
+    (dest / "_internal" / "stale.bin").write_bytes(b"x")       # removed by the mirror
+    (dest / "my notes.txt").write_text("keep")                  # user file, kept
+    script = tmp_path / "apply.cmd"
+    log_path = tmp_path / "update.log"
+    script.write_text(updater.build_update_script(
+        999999, new, dest, tmp_path / "backup", log_path, exe=exe), encoding="utf-8")
+    env = dict(__import__("os").environ, NDT_UPDATE_NO_RESTART="1")
+    r = subprocess.run(["cmd.exe", "/c", str(script)], env=env, timeout=120)
+    assert r.returncode == 0, log_path.read_text(encoding="utf-8", errors="replace")
+    assert (dest / exe).read_bytes() == b"new"
+    assert (dest / "_internal" / "lib.bin").read_bytes() == b"new"
+    assert not (dest / "_internal" / "stale.bin").exists()
+    assert (dest / "my notes.txt").read_text() == "keep"
+    assert (tmp_path / "backup" / exe).read_bytes() == b"old"
+    assert updater.last_update_problem() is None
+
+
+def test_failed_update_is_reported_once():
+    log_path = updater.updates_dir() / "update.log"
+    log_path.write_text("[x] Updating\n[y] UPDATE FAILED: NDT Inspector was still running, update cancelled\n")
+    assert "still running" in updater.last_update_problem()
+    assert updater.last_update_problem() is None
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows update script")
+def test_update_script_waits_for_running_app_and_cancels_safely(tmp_path):
+    """While a process with the app's name runs, nothing is replaced."""
+    import os
+    import subprocess
+    import sys
+    exe = os.path.basename(sys.executable)          # this test's own python.exe is running
+    dest, new = tmp_path / "app", tmp_path / "new"
+    for d, tag in ((dest, b"old"), (new, b"new")):
+        (d / "_internal").mkdir(parents=True)
+        (d / exe).write_bytes(tag)
+    script = tmp_path / "apply.cmd"
+    log_path = tmp_path / "update.log"
+    script.write_text(updater.build_update_script(
+        os.getpid(), new, dest, tmp_path / "backup", log_path, exe=exe), encoding="utf-8")
+    env = dict(os.environ, NDT_UPDATE_NO_RESTART="1", NDT_UPDATE_WAIT_TRIES="2")
+    r = subprocess.run(["cmd.exe", "/c", str(script)], env=env, timeout=60)
+    assert r.returncode == 1
+    assert (dest / exe).read_bytes() == b"old"
+    assert "still running" in log_path.read_text(encoding="utf-8", errors="replace")

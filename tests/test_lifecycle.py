@@ -12,3 +12,31 @@ def test_stale_instance_file_is_ignored():
     # A crashed copy can leave the file behind; nothing answers on that port
     (get_data_dir() / "running.json").write_text(json.dumps({"pid": 1, "port": 1}))
     assert running_instance_url() is None
+
+
+def test_request_guard():
+    from views.lifecycle import PING_PATH, check_request
+    key = "secret-key"
+    # Host header must be local (blocks DNS-rebinding pages)
+    assert check_request("evil.example:8090", "/", key, None, key) == "forbidden_host"
+    assert check_request("127.0.0.1:8090", "/", key, None, key) == "allow"
+    assert check_request("localhost:8090", "/_nicegui/x.js", key, None, key) == "allow"
+    assert check_request("[::1]:8090", "/", key, None, key) == "allow"
+    # Without the key nothing but the ping answers
+    assert check_request("127.0.0.1:8090", "/", None, None, key) == "forbidden"
+    assert check_request("127.0.0.1:8090", "/", "wrong", "wrong", key) == "forbidden"
+    assert check_request("127.0.0.1:8090", PING_PATH, None, None, key) == "allow"
+    # The key in the URL logs the browser in (cookie is then set)
+    assert check_request("127.0.0.1:8090", "/", None, key, key) == "login"
+    # Development without a key: only the Host check
+    assert check_request("127.0.0.1:8090", "/", None, None, None) == "allow"
+
+
+def test_instance_with_other_identity_is_not_reused():
+    """A port now used by another user's copy answers with a different
+    identity, so its URL (and key) is never handed out."""
+    from core.storage import get_data_dir
+    from views.lifecycle import running_instance_url
+    (get_data_dir() / "running.json").write_text(
+        json.dumps({"pid": 1, "port": 1, "instance": "abc", "key": "k"}))
+    assert running_instance_url() is None

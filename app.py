@@ -7,6 +7,7 @@ detail dialogs, batch controls, export.
 
 import logging
 import os
+import secrets
 import sys
 import webbrowser
 from nicegui import ui
@@ -61,22 +62,18 @@ def create_page():
 
 
 def run():
-    # One-time migration from old JSON sessions
-    try:
-        n = migrate_json_sessions()
-        if n > 0:
-            log.info("Migrated %d sessions from JSON to SQLite", n)
-    except Exception:
-        log.exception("JSON session migration failed")
-
     is_frozen = getattr(sys, 'frozen', False)
     open_browser = os.environ.get("NDT_NO_BROWSER") != "1"
 
     if is_frozen:
-        # Started again while running: open the running copy instead
-        url = lifecycle.running_instance_url()
+        # Started again while running (or while another copy is still
+        # starting): open the running copy instead of a second server.
+        if not lifecycle.acquire_single_instance():
+            url = lifecycle.running_instance_url(wait_seconds=30)
+        else:
+            url = lifecycle.running_instance_url()
         if url:
-            log.info("Already running at %s, opening it", url)
+            log.info("Already running, opening it")
             if open_browser:
                 webbrowser.open(url)
             return
@@ -85,12 +82,23 @@ def run():
         from nicegui import native
         port = int(os.environ.get("NDT_PORT") or native.find_open_port())
         auto_stop = True
+        require_key = True
     else:
         port = 8090
         open_browser = False
         auto_stop = os.environ.get("NDT_AUTO_STOP") == "1"
+        require_key = os.environ.get("NDT_REQUIRE_KEY") == "1"
 
-    lifecycle.install(port, auto_stop=auto_stop)
+    # One-time migration from old JSON sessions
+    try:
+        n = migrate_json_sessions()
+        if n > 0:
+            log.info("Migrated %d sessions from JSON to SQLite", n)
+    except Exception:
+        log.exception("JSON session migration failed")
+
+    lifecycle.install(port, auto_stop=auto_stop, require_key=require_key,
+                      open_browser=open_browser)
 
     @ui.page("/")
     def index():
@@ -101,7 +109,7 @@ def run():
         host="127.0.0.1",   # only this PC can reach the app
         port=port,
         reload=False,
-        show=open_browser,
+        show=False,         # lifecycle opens the browser with the access key
         favicon="",
-        storage_secret="ndt-inspector-v2",
+        storage_secret=secrets.token_hex(16),   # nothing persistent is stored
     )

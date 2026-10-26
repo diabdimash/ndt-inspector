@@ -2,17 +2,19 @@
 
 import asyncio
 import logging
+import threading
 import time
 
-from nicegui import app, ui
+from nicegui import app, background_tasks, ui
 
 from ui_common import new_dialog, notify, VERSION
 from core import update_config, updater
 
 log = logging.getLogger(__name__)
 
-# One check per app process (shared by every browser tab), refreshed
-# every CHECK_INTERVAL_HOURS.
+# One check per app process (shared by every browser tab), refreshed every
+# CHECK_INTERVAL_HOURS; a failed check is retried after ERROR_RETRY_SECONDS.
+ERROR_RETRY_SECONDS = 600
 _cache = {"at": 0.0, "info": None, "error": None}
 _lock = asyncio.Lock()
 _dismissed = set()   # versions the user chose "Later" for, this run only
@@ -21,7 +23,8 @@ _dismissed = set()   # versions the user chose "Later" for, this run only
 async def get_update(force: bool = False):
     """(UpdateInfo | None, error message | None), cached between calls."""
     async with _lock:
-        fresh = time.time() - _cache["at"] < update_config.CHECK_INTERVAL_HOURS * 3600
+        max_age = ERROR_RETRY_SECONDS if _cache["error"] else update_config.CHECK_INTERVAL_HOURS * 3600
+        fresh = time.time() - _cache["at"] < max_age
         if force or not fresh:
             try:
                 _cache["info"] = await asyncio.to_thread(updater.check_for_update, VERSION)
@@ -66,6 +69,10 @@ def update_banner():
     banner()
 
     async def _check():
+        problem = await asyncio.to_thread(updater.last_update_problem)
+        if problem:
+            notify(f"The last update could not be installed: {problem}. "
+                   "Close all NDT Inspector windows and try again.", "warning")
         await get_update()
         banner.refresh()
     ui.timer(1.0, _check, once=True)
@@ -107,13 +114,17 @@ def show_install_dialog(info: updater.UpdateInfo):
             "color:var(--c-muted);margin:10px 0 6px 0")
         bar = ui.linear_progress(value=0, show_value=False).props("rounded size=10px")
         progress = {"done": 0}
+        cancel = threading.Event()
 
         def _tick():
             bar.value = progress["done"] / info.size if info.size else 0
         timer = ui.timer(0.25, _tick)
 
         with ui.row().classes("w-full justify-end gap-2").style("margin-top:16px"):
-            cancel_btn = ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
+            def _cancel():
+                cancel.set()          # stops the download; it does not run on
+                dlg.close()           # in the background after the dialog closes
+            cancel_btn = ui.button("Cancel", on_click=_cancel).props("flat no-caps")
             install_btn = ui.button("Install & restart", icon="restart_alt").props(
                 "unelevated no-caps color=primary")
             install_btn.disable()
@@ -124,8 +135,10 @@ def show_install_dialog(info: updater.UpdateInfo):
         def _progress(done, total):
             progress["done"] = done
         try:
-            staged = await asyncio.to_thread(updater.download_update, info, _progress)
+            staged = await asyncio.to_thread(updater.download_update, info, _progress, cancel)
         except Exception as e:
+            if cancel.is_set():
+                return
             log.exception("Update download failed")
             timer.cancel()
             status.text = f"Download failed: {e}"
@@ -154,4 +167,4 @@ def show_install_dialog(info: updater.UpdateInfo):
         install_btn.on_click(_install)
         install_btn.enable()
 
-    asyncio.create_task(_download())
+    background_tasks.create(_download(), name="update-download")
