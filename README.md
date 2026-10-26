@@ -30,25 +30,54 @@ scans of riser pipe joints (Main Tube, Choke/Kill and Booster lines). Built on
   closes. Reloading the page is fine.
 - **Starting it again while it runs** opens the running copy instead of a
   second one.
-- The app only accepts connections from the same PC (`127.0.0.1`).
+- The app only answers this browser on this PC: it listens on `127.0.0.1`,
+  checks the Host header, and requires a per-launch access key (passed to
+  the browser once, then kept in a cookie). Other users on a shared Windows
+  server cannot open someone else's copy.
 - Logs: `%LOCALAPPDATA%\NDTInspector\logs\app.log`. If the app cannot start,
   a message box points there.
+- Data: `%LOCALAPPDATA%\NDTInspector` (database, presets, logs, database
+  backups taken before every schema upgrade). Versions before 2.3 used
+  `%APPDATA%`; data is moved over automatically once.
 
-## Run from source
+## Development
 
 ```bash
 python -m venv .venv
-.venv\Scripts\pip install -r requirements-dev.txt
+```
+
+```bash
+.venv\Scripts\python -m pip install --require-hashes -r requirements.lock
+```
+
+```bash
 .venv\Scripts\python main.py
 ```
 
-Then open <http://localhost:8090>.
-
-## Tests
+Then open <http://localhost:8090>. Before pushing, run the same checks CI runs:
 
 ```bash
-.venv\Scripts\python -m pytest
+.venv\Scripts\python -m ruff check .
 ```
+
+```bash
+.venv\Scripts\python -m mypy core export models.py views app.py main.py release.py build_app.py ui_common.py tools
+```
+
+```bash
+.venv\Scripts\python -m pytest --cov
+```
+
+`requirements.lock` pins every package (with hashes) for development, CI and
+release builds. To change a dependency, edit `requirements*.txt` and
+regenerate the lock:
+
+```bash
+.venv\Scripts\python -m piptools compile --generate-hashes --allow-unsafe --strip-extras -o requirements.lock requirements-dev.txt
+```
+
+CI (`.github/workflows/ci.yml`) runs lint, type check, tests with coverage
+and a dependency vulnerability audit on every push and pull request.
 
 ## Build the Windows app
 
@@ -56,7 +85,9 @@ Then open <http://localhost:8090>.
 protected build needs *Visual Studio Build Tools → Desktop development with
 C++*. Every build finishes by running the packaged exe with `--selftest`
 (parse a sample, write an Excel and a PDF report), so a bundle with missing
-modules fails the build instead of failing in the field.
+modules fails the build instead of failing in the field. `LICENSE.txt` and
+`THIRD_PARTY_NOTICES.txt` (generated from the bundled packages) are placed
+next to the exe.
 
 ## Releases and automatic updates
 
@@ -68,13 +99,16 @@ newer version exists, and update themselves on **Install & restart**.
 
 **Publishing a release**
 
-1. Bump `version.py` (e.g. `2.2.0`) and commit.
-2. `git tag -a v2.2.0 -m "One-line summary users see in the banner"`
-3. `git push origin main v2.2.0`
+1. Bump `version.py` (e.g. `2.4.0`), add a section to `CHANGELOG.md`, commit.
+2. `git tag -a v2.4.0 -m "One-line summary users see in the banner"`
+3. `git push origin main v2.4.0`
 
-The *Release* GitHub Action then runs the tests, builds with Cython, runs the
-self-test, packages `NDT-Inspector-2.2.0-win64.zip`, signs `latest.json` and
-publishes both to the releases repo.
+The *Release* GitHub Action then installs the locked dependencies, runs lint,
+type check, tests and the vulnerability audit, builds with Cython, runs the
+self-test, code-signs the exe (if a certificate is configured), packages
+`NDT-Inspector-2.4.0-win64.zip`, signs `latest.json` and publishes both to
+the releases repo. A tag with a suffix (`v2.4.0-rc1`) is published as a
+pre-release, which installed apps ignore.
 
 **How an update is applied**
 
@@ -110,6 +144,8 @@ to download the update manually instead.
 |---|---|
 | `NDT_UPDATE_SIGNING_KEY` | contents of the private key file |
 | `RELEASES_REPO_TOKEN` | fine-grained token, *Contents: read and write* on the releases repo only |
+| `WINDOWS_CERT_PFX_BASE64` *(optional)* | base64 of an Authenticode code-signing `.pfx`; removes the SmartScreen "unknown publisher" warning |
+| `WINDOWS_CERT_PASSWORD` *(optional)* | the `.pfx` password |
 
 ## Layout
 
@@ -117,17 +153,21 @@ to download the update manually instead.
 |---|---|
 | `core/grid_parser.py` | CSV/XLSX → grid + position labels |
 | `core/cleanliness.py` | Cell classification and quality statistics |
-| `core/storage.py` | SQLite persistence (one connection per thread) |
+| `core/storage.py` | SQLite persistence: versioned schema, backups, review history |
+| `core/paths.py` | Where app data lives |
 | `core/ascan.py` | Indexes multi-GB A-scan TXT files, reads waveforms |
 | `core/presets.py` | Manufacturer nominal thicknesses, pipe-type detection |
 | `models.py` | `FileAnalysis`, `PageState` |
 | `views/` | NiceGUI pages and dialogs |
 | `export/` | Excel and PDF reports |
-| `build.py` | Cython + PyInstaller build with self-test |
+| `build_app.py` | Cython + PyInstaller build with self-test |
 | `core/updater.py` | Update check, signed manifest, download, swap |
 | `views/updates.py` | Update banner and install dialog |
+| `views/lifecycle.py` | Start/stop, single instance, access key |
 | `release.py` | Zip + signed `latest.json` for a release |
 | `version.py` | The app version (single source) |
+| `tools/` | Signing key and third-party notices generators |
+| `CHANGELOG.md` | What changed in each version |
 
 ## Things to verify with real data
 

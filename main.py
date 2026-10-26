@@ -4,7 +4,7 @@ NDT Data Quality Inspector — Entry Point
 Run (development): python main.py
 Run (packaged):    double-click NDT Inspector.exe (no console window; logs go
                    to %LOCALAPPDATA%\\NDTInspector\\logs\\app.log)
-Self-test:         NDT Inspector.exe --selftest [--selftest-out FILE]  (used by build.py)
+Self-test:         NDT Inspector.exe --selftest [--selftest-out FILE]  (used by build_app.py)
 """
 
 import logging

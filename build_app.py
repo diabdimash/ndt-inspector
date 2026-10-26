@@ -5,8 +5,8 @@ Mirrors nicegui-pack exactly (which is confirmed working),
 then adds Cython compilation for business logic protection.
 
 Usage:
-  python build.py                         # Full protected build
-  python build.py --skip-compile          # No Cython (same as nicegui-pack)
+  python build_app.py                         # Full protected build
+  python build_app.py --skip-compile          # No Cython (same as nicegui-pack)
 """
 
 import argparse
@@ -209,6 +209,17 @@ def build_exe(source_dir, app_name):
     return local_dist if local_dist.exists() else ROOT / "dist" / app_name
 
 
+def add_legal_files(app_dir):
+    """Licence of the app and the third-party notices its bundle requires,
+    next to the exe (so they are in every release zip)."""
+    shutil.copy2(ROOT / "LICENSE.txt", app_dir / "LICENSE.txt")
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "third_party_notices.py"),
+                        str(app_dir / "THIRD_PARTY_NOTICES.txt")])
+    if r.returncode != 0:
+        print("[legal] ERROR: could not write THIRD_PARTY_NOTICES.txt")
+        sys.exit(1)
+
+
 def selftest(app_dir, app_name):
     """Run the packaged exe with --selftest: parses a sample and writes an
     Excel and a PDF report, so missing bundled modules fail the build."""
@@ -256,6 +267,7 @@ def main():
         if STAGING_DIR.exists():
             shutil.rmtree(STAGING_DIR)
 
+    add_legal_files(app_dir)
     selftest(app_dir, args.name)
 
     total_mb = sum(f.stat().st_size for f in app_dir.rglob("*") if f.is_file()) / 1024 / 1024

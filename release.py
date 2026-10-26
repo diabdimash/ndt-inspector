@@ -1,7 +1,7 @@
 """
 Package a finished build as an update release.
 
-Run after build.py:
+Run after build_app.py:
   python release.py --sign --notes "Fixes X"          (CI does this on a v* tag)
 
 Writes into release/:
@@ -33,7 +33,7 @@ RELEASES_REPO = "diabdimash/ndt-inspector-releases"
 
 def zip_build(version: str) -> Path:
     if not (DIST / "NDT Inspector.exe").exists():
-        sys.exit(f"No build found at {DIST}. Run build.py first.")
+        sys.exit(f"No build found at {DIST}. Run build_app.py first.")
     OUT.mkdir(exist_ok=True)
     zip_path = OUT / f"NDT-Inspector-{version}-win64.zip"
     zip_path.unlink(missing_ok=True)

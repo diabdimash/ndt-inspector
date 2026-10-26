@@ -10,12 +10,8 @@ from core.paths import get_data_dir
 
 
 def _reset_conn():
-    """Drop this thread's cached connection and schema state (new DB file)."""
-    conn = getattr(st._LOCAL, "conn", None)
-    if conn is not None:
-        conn.close()
-    st._LOCAL.conn = None
-    st._SCHEMA_READY.clear()
+    """Close connections and forget schema state (the test swaps the DB file)."""
+    st.close_all_connections()
 
 
 def _legacy_db(path):

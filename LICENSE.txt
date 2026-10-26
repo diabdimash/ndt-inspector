@@ -1,0 +1,20 @@
+NDT Inspector
+Copyright (c) 2026 [LEGAL ENTITY NAME]. All rights reserved.
+
+This software and its documentation are proprietary and confidential.
+They are licensed, not sold, for use by the licensee's personnel only.
+
+You may not copy (except for backup), modify, decompile, reverse-engineer,
+disassemble, distribute, sublicense, rent or lend the software, or remove
+any proprietary notices, except as expressly permitted in writing by the
+copyright holder or as allowed by applicable law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. RESULTS PRODUCED BY THE SOFTWARE DESCRIBE THE QUALITY OF INSPECTION
+DATA; THEY ARE NOT A FITNESS-FOR-SERVICE OR PIPE-INTEGRITY ASSESSMENT AND MUST
+BE REVIEWED BY QUALIFIED PERSONNEL. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THE
+SOFTWARE.
+
+Third-party components are licensed under their own terms; see
+THIRD_PARTY_NOTICES.txt, shipped with the application.

@@ -202,6 +202,8 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
                 f.unlink()
         except (OSError, ValueError) as e:
             log.debug("Instance file not removed: %s", e)
+        from core.storage import close_all_connections
+        close_all_connections()
         log.info("NDT Inspector stopped")
 
     app.on_startup(_startup)

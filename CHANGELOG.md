@@ -1,0 +1,73 @@
+# Changelog
+
+All notable changes to NDT Inspector. Versions follow MAJOR.MINOR.PATCH;
+the version in `version.py` and the release tag must match.
+
+## 2.3.0
+
+Everything found in the October 2026 code review. Data and settings move
+automatically on first start.
+
+### Results
+- CSV / Excel parsing: a trailing delimiter no longer adds a fake empty
+  column; row positions are recognised from the header (uneven spacing,
+  single-row files, blank top-left cell); Excel sheets are read in full even
+  when the file's size tag is wrong; dates and metadata lines no longer
+  break or pollute the grid; `;`-separated files with decimal commas and
+  Windows-1252 files are supported.
+- A-scan: a cell only shows a scan within half a raster step of its
+  position (otherwise the viewer says so and reviewing is disabled);
+  non-numeric labels are refused; header numbers with thousands separators
+  parse; the viewer shows which scan position it displays and warns about
+  default velocity or inconsistent timing.
+- Apply / Set can no longer change another session's files; only one bulk
+  change runs at a time; Set with an empty box asks for a value.
+- A session whose model was deleted still opens; models in use cannot be
+  deleted.
+
+### Reports and traceability
+- Reports state the software version, who generated them, the method and
+  thresholds, and that quality means data quality, not pipe integrity.
+- Each upload records the file's SHA-256 (shown in Excel reports).
+- Reviews record the reviewer and the minimum in force; every Real / Not
+  real / clear is kept in a review history. Excel lists reviewer, time and
+  measured thickness for below-minimum cells.
+- Excel text is never stored as a live formula; characters Excel cannot
+  store are removed.
+
+### Reliability
+- The detail dialog no longer closes itself; values typed in the table are
+  no longer lost; upload "Done" waits for files still processing; heavy
+  work runs off the UI thread; memory is released when dialogs close.
+- Database: schema versioning, an automatic backup before every upgrade,
+  upgrades and multi-row writes are all-or-nothing, and a failed upgrade
+  stops start-up with a clear message.
+- Data moves from `%APPDATA%` (roaming) to `%LOCALAPPDATA%\NDTInspector`.
+- Presets: built-ins are merged under your values (new built-ins arrive with
+  updates), saves are atomic, all tabs share one presets list.
+
+### Security
+- NiceGUI 2.24 → 3.18 (fixes 14 published advisories).
+- The app answers only this browser: a per-launch access key, localhost
+  Host check, and one running copy per Windows log-on.
+- Updates: pre-releases sort correctly; Cancel stops a download; the update
+  script handles any characters in paths, waits for every running copy,
+  never skips files, restarts the old version if an update is cancelled,
+  and failed updates are reported on the next start.
+
+### Project
+- Hash-pinned `requirements.lock`; CI on every push (lint, types, tests,
+  coverage, vulnerability audit); release builds install only locked
+  versions and support Authenticode signing.
+- ruff and mypy configured and clean; 84 tests including UI smoke tests and
+  real runs of the update script.
+- `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt` ship with every build.
+- `build.py` renamed to `build_app.py`.
+
+## 2.2.0
+- No console window; the app stops when the last browser tab closes or from
+  the Quit button; starting it again opens the running copy.
+- Server bound to 127.0.0.1.
+
+## 2.1.0
+- First release with signed automatic updates.

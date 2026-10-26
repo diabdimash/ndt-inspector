@@ -55,16 +55,38 @@ def get_db_path() -> Path:
 _LOCAL = threading.local()
 _SCHEMA_LOCK = threading.Lock()
 _SCHEMA_READY: set = set()
+# Every connection opened, so all can be closed at shutdown. Each is still
+# used only by the thread that opened it (check_same_thread is off only so
+# that close_all_connections() may close them from the main thread).
+_ALL_CONNS: list[sqlite3.Connection] = []
+_ALL_LOCK = threading.Lock()
+
+
+def close_all_connections() -> None:
+    """Close every database connection (app shutdown, tests)."""
+    with _ALL_LOCK:
+        conns, _ALL_CONNS[:] = list(_ALL_CONNS), []
+    for c in conns:
+        try:
+            c.close()
+        except sqlite3.Error:
+            pass
+    _SCHEMA_READY.clear()
 
 
 def _get_conn() -> sqlite3.Connection:
     """Get or create this thread's connection (WAL mode)."""
     db_path = get_db_path()
     conn = getattr(_LOCAL, "conn", None)
+    if conn is not None and conn not in _ALL_CONNS:   # closed by close_all_connections
+        conn = None
     if conn is None or getattr(_LOCAL, "path", None) != db_path:
         # isolation_level=None: transactions are explicit (BEGIN ... COMMIT),
         # so schema upgrades are atomic; other statements autocommit as before
-        conn = sqlite3.connect(str(db_path), timeout=10, isolation_level=None)
+        conn = sqlite3.connect(str(db_path), timeout=10, isolation_level=None,
+                               check_same_thread=False)
+        with _ALL_LOCK:
+            _ALL_CONNS.append(conn)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")      # safe concurrent reads
         conn.execute("PRAGMA synchronous=NORMAL")     # good perf, safe enough

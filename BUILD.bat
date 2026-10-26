@@ -23,7 +23,7 @@ if not exist ".venv" (
 call .venv\Scripts\activate.bat
 
 echo [2/4] Installing dependencies...
-pip install -r requirements.txt -r requirements-build.txt --quiet
+python -m pip install --require-hashes -r requirements.lock --quiet
 if errorlevel 1 (
     echo ERROR: Dependency install failed.
     call deactivate
@@ -33,7 +33,7 @@ if errorlevel 1 (
 
 echo [3/4] Compiling + Packaging + Self-test...
 echo.
-python build.py --name "NDT Inspector"
+python build_app.py --name "NDT Inspector"
 set BUILD_RC=%errorlevel%
 
 call deactivate

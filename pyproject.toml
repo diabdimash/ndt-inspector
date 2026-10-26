@@ -36,7 +36,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S603", "S607", "S108", "B017"]
 "tools/*" = ["S603", "S607"]
-"build.py" = ["S603", "S607"]
+"build_app.py" = ["S603", "S607"]
 # The UI deliberately catches broad exceptions at its boundaries so one
 # failing action reports an error instead of breaking the page.
 "views/*" = ["BLE001"]

@@ -17,3 +17,5 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     yield tmp_path
+    import core.storage
+    core.storage.close_all_connections()

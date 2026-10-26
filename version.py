@@ -3,4 +3,4 @@
 Bump this, commit, then push a matching tag (v2.2.0) to publish a release.
 """
 
-__version__ = "2.2.1"
+__version__ = "2.3.0"
