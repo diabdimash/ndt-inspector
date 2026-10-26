@@ -30,16 +30,30 @@ STAGING_DIR = ROOT / "_staging"
 SOURCE_DIRS_COMPILE = ["core", "export"]
 SOURCE_FILES_COMPILE = ["models.py"]
 
-# PyInstaller cannot see imports made from inside a compiled .pyd, so every
-# module the compiled code imports must be declared here.
-HIDDEN_IMPORTS = [
-    "core.ascan", "core.cleanliness", "core.grid_parser", "core.presets", "core.storage",
-    "core.updater", "core.update_config",
-    "export.excel_export", "export.pdf_export", "models", "version",
-    "bisect", "csv", "gzip", "hashlib", "json", "logging", "sqlite3", "ssl", "subprocess",
-    "tempfile", "threading", "urllib.request", "uuid", "zipfile", "webbrowser", "ctypes",
-]
 COLLECT_ALL = ["openpyxl", "reportlab", "et_xmlfile", "cryptography"]
+
+
+def hidden_imports() -> list[str]:
+    """PyInstaller cannot see imports made from inside a compiled .pyd, so
+    every compiled module and everything it imports is declared explicitly.
+    Both are read from the source, so a new module can never be forgotten
+    (the self-test would catch it, but only at the end of a build)."""
+    import ast
+    files = [ROOT / f for f in SOURCE_FILES_COMPILE]
+    for d in SOURCE_DIRS_COMPILE:
+        files += [p for p in (ROOT / d).glob("*.py") if p.name != "__init__.py"]
+    names = {"version"}
+    for f in files:
+        rel = f.relative_to(ROOT).with_suffix("")
+        names.add(".".join(rel.parts))
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names.update(a.name for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names.add(node.module)
+    # Frozen into PyInstaller's base library; naming it only logs a false "not found"
+    names.discard("collections.abc")
+    return sorted(names)
 
 
 def clean():
@@ -166,7 +180,7 @@ def build_exe(source_dir, app_name):
         "--add-data", f"{nicegui_dir}{sep}nicegui",
         "--exclude-module", "Cython",
     ])
-    for mod in HIDDEN_IMPORTS:
+    for mod in hidden_imports():
         cmd.extend(["--hidden-import", mod])
     for pkg in COLLECT_ALL:
         cmd.extend(["--collect-all", pkg])
