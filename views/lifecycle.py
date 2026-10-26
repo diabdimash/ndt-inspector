@@ -22,6 +22,7 @@ import logging
 import os
 import secrets
 import socket
+import threading
 import time
 import urllib.request
 import webbrowser
@@ -172,7 +173,7 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
             limit = STOP_AFTER_LAST_TAB if state["ever"] else STOP_IF_NEVER_CONNECTED
             if idle >= limit:
                 log.info("No browser tab open for %.0fs, stopping", idle)
-                app.shutdown()
+                shutdown()
                 return
 
     async def _open_browser_when_ready():
@@ -212,6 +213,29 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
     app.on_shutdown(_shutdown)
 
 
+# How long a stopping server may take before the process is ended anyway
+FORCE_EXIT_AFTER = 10.0
+
+
+def shutdown(force_after: float = FORCE_EXIT_AFTER) -> None:
+    """Stop the server; if the process is still alive ``force_after``
+    seconds later, close the database and end it.
+
+    The web server occasionally hangs while stopping (a browser connection
+    that never closes). A copy left running holds its files, so the next
+    start, an update or a rebuild cannot replace them.
+    """
+    def _force():
+        time.sleep(force_after)
+        log.warning("Server did not stop within %.0fs, ending the process", force_after)
+        from services.system import close_database
+        close_database()
+        logging.shutdown()
+        os._exit(0)
+    threading.Thread(target=_force, name="force-exit", daemon=True).start()
+    app.shutdown()
+
+
 _STOPPED_PAGE_JS = (
     # The app stylesheet stays loaded in <head>, so its classes still apply
     'document.body.innerHTML = \'<div class="empty stopped">'
@@ -225,7 +249,7 @@ async def stop_app():
     """Show a 'stopped' page in this tab, then shut the server down."""
     ui.run_javascript(_STOPPED_PAGE_JS)
     await asyncio.sleep(0.5)
-    app.shutdown()
+    shutdown()
 
 
 def quit_button():

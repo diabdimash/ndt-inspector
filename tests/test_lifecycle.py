@@ -40,3 +40,20 @@ def test_instance_with_other_identity_is_not_reused():
     (get_data_dir() / "running.json").write_text(
         json.dumps({"pid": 1, "port": 1, "instance": "abc", "key": "k"}))
     assert running_instance_url() is None
+
+
+def test_shutdown_ends_a_process_whose_server_hangs(monkeypatch):
+    import time
+
+    from views import lifecycle
+    calls = []
+    monkeypatch.setattr(lifecycle.app, "shutdown", lambda: calls.append("shutdown"))
+    monkeypatch.setattr(lifecycle.logging, "shutdown", lambda: calls.append("logging"))
+    monkeypatch.setattr(lifecycle.os, "_exit", lambda code: calls.append(("exit", code)))
+    lifecycle.shutdown(force_after=0.05)
+    assert calls == ["shutdown"]            # the server is asked to stop first
+    for _ in range(100):
+        if ("exit", 0) in calls:
+            break
+        time.sleep(0.02)
+    assert calls == ["shutdown", "logging", ("exit", 0)]

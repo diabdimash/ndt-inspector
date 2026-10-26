@@ -6,11 +6,12 @@ import threading
 import time
 from typing import Any
 
-from nicegui import app, background_tasks, ui
+from nicegui import background_tasks, ui
 
 from core import update_config, updater
 from ui_common import button, div, new_dialog, notify, span
 from version import __version__ as VERSION
+from views.lifecycle import shutdown
 
 log = logging.getLogger(__name__)
 
@@ -153,7 +154,7 @@ def show_install_dialog(info: updater.UpdateInfo):
                 return
             status.text = "Updating… you can close this browser tab."
             await asyncio.sleep(1.0)
-            app.shutdown()
+            shutdown()
 
         install_btn.on_click(_install)
         install_btn.enable()

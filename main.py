@@ -132,6 +132,12 @@ if __name__ == "__main__":
     else:
         logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
 
+    # Diagnostics: NDT_DEBUG_STACKS=<seconds> writes every thread's stack to
+    # the log after that many seconds (for a copy that hangs instead of stopping)
+    if (debug_after := os.environ.get("NDT_DEBUG_STACKS", "")).isdigit():
+        import faulthandler
+        faulthandler.dump_traceback_later(int(debug_after), file=sys.stderr)
+
     if frozen:
         try:
             from app import run
