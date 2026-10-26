@@ -10,3 +10,4 @@ _staging/
 *.pyd
 config.json
 .pytest_cache/
+build.log
