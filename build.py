@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import nicegui
@@ -36,7 +37,7 @@ HIDDEN_IMPORTS = [
     "core.updater", "core.update_config",
     "export.excel_export", "export.pdf_export", "models", "version",
     "bisect", "csv", "gzip", "hashlib", "json", "logging", "sqlite3", "ssl", "subprocess",
-    "tempfile", "threading", "urllib.request", "uuid", "zipfile",
+    "tempfile", "threading", "urllib.request", "uuid", "zipfile", "webbrowser", "ctypes",
 ]
 COLLECT_ALL = ["openpyxl", "reportlab", "et_xmlfile", "cryptography"]
 
@@ -160,6 +161,7 @@ def build_exe(source_dir, app_name):
         "--name", app_name,
         "--noconfirm",
         "--onedir",
+        "--windowed",            # no console window; logs go to %APPDATA%
         "--paths", str(source_dir),
         "--add-data", f"{nicegui_dir}{sep}nicegui",
         "--exclude-module", "Cython",
@@ -211,11 +213,14 @@ def selftest(app_dir, app_name):
     """Run the packaged exe with --selftest: parses a sample and writes an
     Excel and a PDF report, so missing bundled modules fail the build."""
     exe = app_dir / (app_name + (".exe" if os.name == "nt" else ""))
+    out = Path(tempfile.mkdtemp()) / "selftest.txt"
     print(f"[selftest] {exe} --selftest")
-    r = subprocess.run([str(exe), "--selftest"], capture_output=True, text=True, timeout=300)
-    print(r.stdout.strip())
+    # The exe has no console (--windowed), so it writes its report to a file
+    r = subprocess.run([str(exe), "--selftest", "--selftest-out", str(out)], timeout=300)
+    report = out.read_text(encoding="utf-8").strip() if out.exists() else "(no output)"
+    shutil.rmtree(out.parent, ignore_errors=True)
+    print(report)
     if r.returncode != 0:
-        print(r.stderr.strip())
         print("[selftest] ERROR: packaged app failed its self-test")
         sys.exit(1)
 

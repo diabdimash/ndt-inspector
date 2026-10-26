@@ -21,6 +21,19 @@ scans of riser pipe joints (Main Tube, Choke/Kill and Booster lines). Built on
 5. **Export** Excel (summary + per-file sheets, optional cell lists with review
    status) and PDF reports.
 
+## Starting and stopping (packaged app)
+
+- **Start:** double-click `NDT Inspector.exe` (or a shortcut to it). There
+  is no console window; the app opens in the default browser.
+- **Stop:** click the power button in the app header, or just close the
+  browser tab. The app stops by itself about 20 seconds after the last tab
+  closes. Reloading the page is fine.
+- **Starting it again while it runs** opens the running copy instead of a
+  second one.
+- The app only accepts connections from the same PC (`127.0.0.1`).
+- Logs: `%APPDATA%\NDTInspector\logs\app.log`. If the app cannot start,
+  a message box points there.
+
 ## Run from source
 
 ```bash

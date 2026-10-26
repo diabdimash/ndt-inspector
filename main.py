@@ -2,8 +2,9 @@
 NDT Data Quality Inspector — Entry Point
 
 Run (development): python main.py
-Run (packaged):    double-click NDT Inspector.exe
-Self-test:         NDT Inspector.exe --selftest   (used by build.py)
+Run (packaged):    double-click NDT Inspector.exe (no console window; logs go
+                   to %APPDATA%\\NDTInspector\\logs\\app.log)
+Self-test:         NDT Inspector.exe --selftest [--selftest-out FILE]  (used by build.py)
 """
 
 import logging
@@ -66,16 +67,77 @@ def selftest() -> int:
     return 0
 
 
+_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+def _log_to_file():
+    """No console in the packaged app: send stdout, stderr and logging to a
+    file (the web server needs real streams to write to)."""
+    from core.storage import get_data_dir
+    log_dir = get_data_dir() / "logs"
+    log_dir.mkdir(exist_ok=True)
+    path = log_dir / "app.log"
+    try:
+        if path.exists() and path.stat().st_size > 5 * 1024 * 1024:
+            path.replace(log_dir / "app.log.1")
+    except OSError:
+        pass
+    stream = open(path, "a", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stderr = stream
+    logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT, stream=stream, force=True)
+    return path
+
+
+def _show_error(message: str):
+    """Message box for start-up failures (there is no console to print to)."""
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, "NDT Inspector", 0x10)
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     freeze_support()  # MUST be first statement in main guard (NiceGUI docs)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     if "--selftest" in sys.argv:
-        sys.exit(selftest())
+        # Results go to --selftest-out when there is no console to print to
+        out = None
+        if "--selftest-out" in sys.argv:
+            out = open(sys.argv[sys.argv.index("--selftest-out") + 1], "w", encoding="utf-8")
+            sys.stdout = sys.stderr = out
+        logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
+        try:
+            rc = selftest()
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            rc = 1
+        if out:
+            out.close()
+        sys.exit(rc)
+
+    frozen = getattr(sys, 'frozen', False)
+    log_path = None
+    if frozen or sys.stdout is None:
+        log_path = _log_to_file()
+    else:
+        logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
+
+    if frozen:
+        try:
+            from app import run
+            run()
+        except Exception:
+            logging.exception("NDT Inspector failed to start")
+            _show_error("NDT Inspector could not start.\n\n"
+                        f"Details are in:\n{log_path}")
+            sys.exit(1)
+        sys.exit(0)
 
     from app import run, VERSION
 
-    if not getattr(sys, 'frozen', False):
+    if not frozen:
         print("=" * 60)
         print(f"  NDT Data Quality Inspector v{VERSION}")
         print("  Pipe Integrity Assessment Tool")

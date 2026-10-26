@@ -6,7 +6,9 @@ detail dialogs, batch controls, export.
 """
 
 import logging
+import os
 import sys
+import webbrowser
 from nicegui import ui
 
 from ui_styles import CUSTOM_CSS
@@ -16,6 +18,8 @@ from core.storage import list_sessions, migrate_json_sessions
 from views.sessions import sessions_view
 from views.inspector import inspector_view
 from views.updates import update_banner, check_now
+from views import lifecycle
+from views.lifecycle import quit_button
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +51,7 @@ def create_page():
             ui.element("div").style("flex:1")
             check_btn = ui.button(icon="system_update").props("flat dense round").style(
                 "color:rgba(255,255,255,.8)").tooltip("Check for updates")
+            quit_button()
 
         banner = update_banner()
         check_btn.on_click(lambda: check_now(banner))
@@ -63,33 +68,39 @@ def run():
     except Exception:
         log.exception("JSON session migration failed")
 
+    is_frozen = getattr(sys, 'frozen', False)
+    open_browser = os.environ.get("NDT_NO_BROWSER") != "1"
+
+    if is_frozen:
+        # Started again while running: open the running copy instead
+        url = lifecycle.running_instance_url()
+        if url:
+            log.info("Already running at %s, opening it", url)
+            if open_browser:
+                webbrowser.open(url)
+            return
+        # NDT_PORT pins the port (e.g. for a firewall rule); NDT_NO_BROWSER=1
+        # starts without opening a browser tab.
+        from nicegui import native
+        port = int(os.environ.get("NDT_PORT") or native.find_open_port())
+        auto_stop = True
+    else:
+        port = 8090
+        open_browser = False
+        auto_stop = os.environ.get("NDT_AUTO_STOP") == "1"
+
+    lifecycle.install(port, auto_stop=auto_stop)
+
     @ui.page("/")
     def index():
         create_page()
 
-    is_frozen = getattr(sys, 'frozen', False)
-
-    if is_frozen:
-        # Packaged exe — follow NiceGUI's official recommendation.
-        # NDT_PORT pins the port (e.g. for a firewall rule); NDT_NO_BROWSER=1
-        # starts without opening a browser tab.
-        from nicegui import native
-        import os
-        ui.run(
-            title=f"NDT Inspector v{VERSION}",
-            port=int(os.environ.get("NDT_PORT") or native.find_open_port()),
-            reload=False,
-            show=os.environ.get("NDT_NO_BROWSER") != "1",
-            favicon="",
-            storage_secret="ndt-inspector-v2",
-        )
-    else:
-        # Development mode
-        ui.run(
-            title=f"NDT Inspector v{VERSION}",
-            port=8090,
-            reload=False,
-            show=False,
-            favicon="",
-            storage_secret="ndt-inspector-v2",
-        )
+    ui.run(
+        title=f"NDT Inspector v{VERSION}",
+        host="127.0.0.1",   # only this PC can reach the app
+        port=port,
+        reload=False,
+        show=open_browser,
+        favicon="",
+        storage_secret="ndt-inspector-v2",
+    )
