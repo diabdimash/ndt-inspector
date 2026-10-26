@@ -1,10 +1,11 @@
 """
-NDT Data Quality Inspector v2.0
+NDT Data Quality Inspector
 
 Clean architecture — sessions, sortable table, preset management,
 detail dialogs, batch controls, export.
 """
 
+import logging
 import sys
 from nicegui import ui
 
@@ -15,17 +16,11 @@ from core.storage import list_sessions, migrate_json_sessions
 from views.sessions import sessions_view
 from views.inspector import inspector_view
 
+log = logging.getLogger(__name__)
+
 
 def create_page():
     state = PageState()
-
-    # One-time migration from old JSON sessions
-    try:
-        n = migrate_json_sessions()
-        if n > 0:
-            print(f"Migrated {n} sessions from JSON to SQLite")
-    except Exception:
-        pass
 
     # Auto-restore most recent session
     sessions = list_sessions()
@@ -53,6 +48,14 @@ def create_page():
 
 
 def run():
+    # One-time migration from old JSON sessions
+    try:
+        n = migrate_json_sessions()
+        if n > 0:
+            log.info("Migrated %d sessions from JSON to SQLite", n)
+    except Exception:
+        log.exception("JSON session migration failed")
+
     @ui.page("/")
     def index():
         create_page()

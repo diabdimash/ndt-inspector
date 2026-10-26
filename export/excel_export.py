@@ -13,6 +13,10 @@ import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
+from core.cleanliness import THRESHOLD_GOOD, THRESHOLD_WARNING
+
+_EXCEL_MAX_ROWS = 1_048_576
+
 
 # ── Colours & styles ─────────────────────────────────────────────────────────
 
@@ -43,6 +47,13 @@ def _status_font(s):
 def _fmt(val, suffix="", d=1):
     if val is None: return "—"
     return f"{val:.{d}f}{suffix}"
+
+def _num_key(label):
+    """Sort position labels numerically when they are numbers ("12" after "6")."""
+    try:
+        return (0, float(label), "")
+    except (TypeError, ValueError):
+        return (1, 0.0, str(label))
 
 def _count_pct(count, pct):
     """Format as 'count\npct%' like the UI table."""
@@ -83,7 +94,8 @@ def export_to_excel(
     fail = sum(1 for f in files_data if f.get("status") == "fail")
     avg_q = sum(f.get("quality_pct", 0) for f in files_data) / n if n else 0
 
-    stat_labels = ["Files Analysed", "Avg Quality", "Good (≥90%)", "Warning (80–90%)", "Failed (<80%)"]
+    g, w = f"{THRESHOLD_GOOD:g}", f"{THRESHOLD_WARNING:g}"
+    stat_labels = ["Files Analysed", "Avg Quality", f"Good (≥{g}%)", f"Warning ({w}–{g}%)", f"Failed (<{w}%)"]
     stat_values = [str(n), f"{avg_q:.1f}%", str(good), str(warn), str(fail)]
     stat_fills  = [None, None, _GOOD_FILL, _WARN_FILL, _FAIL_FILL]
 
@@ -219,13 +231,20 @@ def export_to_excel(
                 ("Negative",        f'{fd.get("negative_count", 0):,}  ({_fmt(fd.get("negative_pct"), "%")})'),
                 ("Above Threshold", f'{fd.get("above_threshold_count", 0):,}  ({_fmt(fd.get("above_threshold_pct"), "%")})'),
                 ("Below Minimum",   f'{fd.get("below_minimum_count", 0):,}  ({_fmt(fd.get("below_minimum_pct"), "%")})'),
+                ("Below Min, confirmed real (counted valid)",
+                 f'{fd.get("below_min_real_count", 0):,}  ({_fmt(fd.get("below_min_real_pct"), "%")})'),
             ])
 
             # ── Problem cells table ──────────────────────────────────────
-            # ── Problem cells table ──────────────────────────────────────
             cells = fd.get("problem_cells", [])
             if cells:
-                wsd.cell(row=row, column=1, value=f"Problematic Cells ({len(cells):,})").font = _SECTION_FONT
+                # Keep within Excel's sheet row limit (header + note rows)
+                room = _EXCEL_MAX_ROWS - row - 3
+                truncated = len(cells) - room if len(cells) > room else 0
+                title = f"Problematic Cells ({len(cells):,})"
+                if truncated:
+                    title += f" — first {room:,} shown, {truncated:,} omitted (Excel row limit)"
+                wsd.cell(row=row, column=1, value=title).font = _SECTION_FONT
                 row += 1
 
                 _ISSUE_LABELS = {
@@ -233,7 +252,9 @@ def export_to_excel(
                     "above": "Above Threshold", "below_min": "Below Minimum",
                 }
 
-                for col, h in enumerate(["Row", "Col", "Value (mm)", "Issue"], 1):
+                with_review = any(c["issue"] == "below_min" for c in cells)
+                heads = ["Row", "Col", "Value (mm)", "Issue"] + (["Review"] if with_review else [])
+                for col, h in enumerate(heads, 1):
                     c = wsd.cell(row=row, column=col, value=h)
                     c.font, c.fill, c.alignment, c.border = _HDR_FONT, _HDR_FILL, _CTR, _BORDER
                 row += 1
@@ -247,8 +268,10 @@ def export_to_excel(
 
                 issue_order = {"empty": 0, "negative": 1, "above": 2, "below_min": 3}
                 cells_sorted = sorted(cells, key=lambda c: (
-                    issue_order.get(c["issue"], 9), c["row"], c["col"]
+                    issue_order.get(c["issue"], 9), _num_key(c["row"]), _num_key(c["col"])
                 ))
+                if truncated:
+                    cells_sorted = cells_sorted[:room]
 
                 for cell in cells_sorted:
                     issue = cell["issue"]
@@ -260,6 +283,11 @@ def export_to_excel(
                     fill = _ISSUE_FILLS.get(issue)
                     if fill:
                         ic.fill = fill
+                    if with_review and issue == "below_min":
+                        rc = wsd.cell(row=row, column=5, value=cell.get("review") or "Not reviewed")
+                        rc.alignment = _LEFT
+                        if cell.get("review") == "Real":
+                            rc.fill = _GOOD_FILL
                     row += 1
 
                 row += 1
@@ -268,6 +296,7 @@ def export_to_excel(
             wsd.column_dimensions["B"].width = 32
             wsd.column_dimensions["C"].width = 14
             wsd.column_dimensions["D"].width = 18
+            wsd.column_dimensions["E"].width = 14
 
     wb.save(output_path)
     return output_path

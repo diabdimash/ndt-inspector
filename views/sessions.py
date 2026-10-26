@@ -123,7 +123,7 @@ def sessions_view(state, body_refresh):
             ui.label("No sessions match your search.").style("color:var(--c-muted);padding:24px 0;font-size:1.13rem")
             return
 
-        for sess in filtered[:30]:
+        for sess in filtered:
             sid = sess["session_id"]
             name = sess.get("name") or f"Session {sid[:8]}"
             ts_raw = sess["saved_at"][:16].replace("T", " ") if sess["saved_at"] else ""
@@ -136,12 +136,18 @@ def sessions_view(state, body_refresh):
                     with ui.row().classes("items-center gap-2").style("flex:1;min-width:0"):
                         name_inp = ui.input(value=name).props("dense borderless").classes(
                             "sess-name-input").style("max-width:280px;flex:0 1 auto")
-                        def _on_rename(s=sid, inp=name_inp):
-                            new_n = inp.value.strip()
-                            if new_n:
+                        def _on_rename(s, inp, cur):
+                            new_n = (inp.value or "").strip()
+                            # Only a real change counts: renaming bumps the
+                            # session's "last updated" time and list order.
+                            if new_n and new_n != cur["name"]:
                                 rename_session(s, new_n)
+                                cur["name"] = new_n
                                 if s == state.session_id: state.session_name = new_n
-                        name_inp.on("blur", lambda _, s=sid, inp=name_inp: _on_rename(s, inp))
+                            elif not new_n:
+                                inp.value = cur["name"]
+                        name_inp.on("blur", lambda _, s=sid, inp=name_inp, cur={"name": name}:
+                                    _on_rename(s, inp, cur))
                         if is_cur:
                             ui.html('<span class="badge" style="background:var(--c-accent);color:#fff;font-size:.58rem;padding:2px 8px">ACTIVE</span>')
 
@@ -178,9 +184,9 @@ def sessions_view(state, body_refresh):
     with ui.element("div").classes("sess-toolbar"):
         search_input = ui.input(placeholder="Search sessions...").props("dense outlined clearable").style("flex:1;max-width:320px")
         def _on_search(e):
-            search_term["val"] = (e.args if isinstance(e.args, str) else "") or ""
+            search_term["val"] = e.value or ""
             session_list.refresh()
-        search_input.on("update:model-value", _on_search)
+        search_input.on_value_change(_on_search)
         ui.element("div").style("flex:1")
         ui.label("Sort:").style("font-size:1.03rem;color:var(--c-muted)")
         sort_select = ui.select(
@@ -188,8 +194,8 @@ def sessions_view(state, body_refresh):
             value="newest",
         ).props("dense outlined").style("min-width:130px")
         def _on_sort(e):
-            sort_key["val"] = e.args if isinstance(e.args, str) else (e.value if hasattr(e, 'value') else "newest")
+            sort_key["val"] = e.value or "newest"
             session_list.refresh()
-        sort_select.on("update:model-value", _on_sort)
+        sort_select.on_value_change(_on_sort)
 
     session_list()

@@ -1,17 +1,24 @@
 """Dialog views — upload, file detail, presets management."""
 
+import asyncio
+import html
+import logging
+
 from nicegui import ui, events
 
-from ui_common import notify, qcolor, gap, sep
+from ui_common import notify, qcolor, gap, sep, pick_file, pick_folder, clean_path
 from models import FileAnalysis, stats_to_dict
-from core import calculate_cleanliness, calculate_stats_fast, parse_file_bytes
+from core import calculate_stats_fast, parse_file_bytes
+from core.cleanliness import MM_PER_INCH
 from core.presets import (
-    load_presets, save_presets, get_nominal, get_pipe_types,
+    save_presets, get_nominal, get_pipe_types,
     get_joint_types, detect_pipe_type,
     detect_joint_type, add_manufacturer, delete_manufacturer,
     PIPE_TYPE_CODES, BUILT_IN_MANUFACTURERS,
 )
-from core.storage import add_file, update_file
+from core.storage import add_file, update_file, get_cell_reviews, update_ascan_path
+
+log = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -25,7 +32,7 @@ def show_upload_dialog(state, body_refresh):
         "width:700px;max-width:95vw;padding:25px"
     ):
         ui.label("Upload Files").style("font-size:1.25rem;font-weight:600;color:var(--c-text)")
-        ui.label("Select CSV or Excel files. Files are auto-processed on upload.").style(
+        ui.label("Select CSV or Excel (.xlsx) files. Files are auto-processed on upload.").style(
             "font-size:1.03rem;color:var(--c-muted);margin-bottom:15px"
         )
 
@@ -59,54 +66,62 @@ def show_upload_dialog(state, body_refresh):
 
                 ok_count = sum(1 for _, s, _ in upload_log if s == "ok")
                 err_count = sum(1 for _, s, _ in upload_log if s == "error")
+                pending = sum(1 for _, s, _ in upload_log if s == "pending")
                 summary = f"{ok_count} loaded"
                 if err_count:
                     summary += f", {err_count} errors"
+                if pending:
+                    summary += f", {pending} processing…"
                 ui.label(summary).style("font-size:.98rem;color:var(--c-muted);margin-top:8px")
+
+        def _process(fname, content, session_id, manufacturer, presets):
+            """Parse, score and store one upload (runs in a worker thread)."""
+            gf = parse_file_bytes(fname, content)
+            if not gf.is_valid:
+                return None, gf.error or "Parse error"
+            pt = detect_pipe_type(fname) or "Main Tube"
+            jt = detect_joint_type(fname) if pt == "Main Tube" else None
+            jt = jt or get_joint_types(pt)[0]
+            nom = get_nominal(presets, manufacturer, pt, jt)
+            stats = calculate_stats_fast(gf.grid_data, nom * MM_PER_INCH, None)
+            fid = add_file(
+                session_id, fname, gf.grid_data,
+                gf.row_labels, gf.col_labels, gf.rows, gf.cols,
+                gf.file_size_kb, manufacturer=manufacturer,
+                pipe_type=pt, joint_type=jt, nominal_in=nom,
+                stats=stats_to_dict(stats),
+            )
+            return FileAnalysis(
+                filename=fname, grid_file=gf,
+                manufacturer=manufacturer,
+                pipe_type=pt, joint_type=jt, nominal_in=nom,
+                file_id=fid, stats=stats,
+            ), None
 
         async def _on_upload(e: events.UploadEventArguments):
             fname = e.name
+            entry = [fname, "pending", "processing…"]
+            upload_log.append(entry)
+            log_area.refresh()
             try:
                 content = e.content.read()
-                gf = parse_file_bytes(fname, content)
-                if not gf.is_valid:
-                    upload_log.append((fname, "error", gf.error or "Parse error"))
-                    log_area.refresh()
-                    return
-
-                pt = detect_pipe_type(fname) or "Main Tube"
-                jt = detect_joint_type(fname) or ("Standard" if pt != "Main Tube" else "Slick")
-                nom = get_nominal(state.presets, state.manufacturer, pt, jt)
-
-                nominal_mm = nom * 25.4
-                stats = calculate_stats_fast(gf.grid_data, nominal_mm, None)
-                stats_d = stats_to_dict(stats)
-
-                fid = add_file(
-                    state.session_id, fname, gf.grid_data,
-                    gf.row_labels, gf.col_labels, gf.rows, gf.cols,
-                    gf.file_size_kb, manufacturer=state.manufacturer,
-                    pipe_type=pt, joint_type=jt, nominal_in=nom,
-                    stats=stats_d,
+                fa, err = await asyncio.to_thread(
+                    _process, fname, content, state.session_id, state.manufacturer, state.presets,
                 )
-
-                fa = FileAnalysis(
-                    filename=fname, grid_file=gf,
-                    manufacturer=state.manufacturer,
-                    pipe_type=pt, joint_type=jt, nominal_in=nom,
-                    file_id=fid, stats=stats,
-                )
-                state.files.append(fa)
-                upload_log.append((fname, "ok", f"{gf.rows}×{gf.cols}"))
+                if fa is None:
+                    entry[1:] = ["error", err]
+                else:
+                    state.files.append(fa)
+                    entry[1:] = ["ok", f"{fa.grid_file.rows}×{fa.grid_file.cols}"]
             except Exception as ex:
-                upload_log.append((fname, "error", str(ex)[:60]))
-
+                log.exception("Upload of %s failed", fname)
+                entry[1:] = ["error", str(ex)[:60]]
             log_area.refresh()
 
         ui.upload(
             on_upload=_on_upload, auto_upload=True, multiple=True,
         ).props(
-            'accept=".csv,.xlsx,.xls" color=primary label="Choose Files" flat'
+            'accept=".csv,.xlsx" color=primary label="Choose Files" flat'
         ).style("width:100%").classes("upload-dlg-widget")
 
         log_area()
@@ -157,7 +172,36 @@ def _stat_row_html(label, count, total, color, icon=""):
     )
 
 
+def _pager(page_state, total, refresh, key="p", page_size=_PAGE_SIZE):
+    """First/prev/next/last controls for a server-side paginated list."""
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    p = page_state[key]
+    a, b = p * page_size, min((p + 1) * page_size, total)
+
+    def _go(target):
+        page_state[key] = max(0, min(total_pages - 1, target))
+        refresh()
+
+    with ui.element("div").style(
+        "display:flex;align-items:center;justify-content:space-between;padding:4px 0;margin-top:2px"
+    ):
+        ui.label(f"Showing {a + 1}–{b} of {total:,}").style(
+            "font-size:.88rem;color:var(--c-muted)")
+        with ui.element("div").style("display:flex;align-items:center;gap:3px"):
+            ui.button(icon="first_page", on_click=lambda: _go(0)).props("flat dense round size=sm")
+            ui.button(icon="chevron_left", on_click=lambda: _go(p - 1)).props("flat dense round size=sm")
+            ui.label(f"{p + 1} / {total_pages}").style(
+                "font-size:.9rem;font-weight:600;min-width:60px;text-align:center")
+            ui.button(icon="chevron_right", on_click=lambda: _go(p + 1)).props("flat dense round size=sm")
+            ui.button(icon="last_page", on_click=lambda: _go(total_pages - 1)).props("flat dense round size=sm")
+
+
 def _paginated_table(cells, columns, row_fn):
+    """Cell table rendered one page at a time on the server.
+
+    Only the visible page is sent to the browser, so a file with hundreds
+    of thousands of problem cells still opens instantly.
+    """
     total = len(cells)
     if total == 0:
         with ui.element("div").style("text-align:center;padding:25px"):
@@ -167,86 +211,49 @@ def _paginated_table(cells, columns, row_fn):
             )
         return
 
-    import uuid, json
-    uid = uuid.uuid4().hex[:8]
+    col_heads = "".join(f'<th>{html.escape(c[0])}</th>' for c in columns)
+    page = {"p": 0}
 
-    col_heads = "".join(f'<th>{c[0]}</th>' for c in columns)
-    all_rows = []
-    for c in cells:
-        tds = row_fn(c)
-        row = "".join(f'<td style="{s}">{h}</td>' for h, s in tds)
-        all_rows.append(f"<tr>{row}</tr>")
+    @ui.refreshable
+    def _page():
+        a = page["p"] * _PAGE_SIZE
+        rows = []
+        for c in cells[a:a + _PAGE_SIZE]:
+            tds = "".join(f'<td style="{s}">{html.escape(str(h))}</td>' for h, s in row_fn(c))
+            rows.append(f"<tr>{tds}</tr>")
+        ui.html(f'<table class="dtbl" style="width:100%"><thead><tr>{col_heads}</tr></thead>'
+                f'<tbody>{"".join(rows)}</tbody></table>')
+        if total > _PAGE_SIZE:
+            _pager(page, total, _page.refresh)
 
-    total_pages = max(1, (total + _PAGE_SIZE - 1) // _PAGE_SIZE)
-    pages_html = []
-    for p in range(total_pages):
-        a, b = p * _PAGE_SIZE, min((p + 1) * _PAGE_SIZE, total)
-        pages_html.append("".join(all_rows[a:b]))
-
-    # Page 1 is rendered directly in HTML — works even in hidden tabs
-    first_page = pages_html[0]
-    info_text = f"Showing 1\u2013{min(_PAGE_SIZE, total)} of {total:,}"
-    lbl_text = f"1 / {total_pages}"
-
-    nav = ""
-    if total_pages > 1:
-        nav = f'''
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0;margin-top:2px">
-          <span id="info_{uid}" style="font-size:.88rem;color:var(--c-muted)">{info_text}</span>
-          <div style="display:flex;align-items:center;gap:3px">
-            <button id="bf_{uid}" class="pg-btn">\u23EE</button>
-            <button id="bp_{uid}" class="pg-btn">\u25C0</button>
-            <span id="pglbl_{uid}" style="font-size:.9rem;font-weight:600;min-width:60px;text-align:center">{lbl_text}</span>
-            <button id="bn_{uid}" class="pg-btn">\u25B6</button>
-            <button id="bl_{uid}" class="pg-btn">\u23ED</button>
-          </div>
-        </div>'''
-
-    ui.html(f'''<div>
-      <table class="dtbl" style="width:100%"><thead><tr>{col_heads}</tr></thead>
-      <tbody id="tbody_{uid}">{first_page}</tbody></table>{nav}</div>''')
-
-    # JS only needed for page switching (page 1 is already rendered)
-    if total_pages > 1:
-        pages_json = json.dumps(pages_html)
-        ui.run_javascript(f'''(function _init_{uid}(){{
-          var el=document.getElementById('tbody_{uid}');
-          if(!el){{setTimeout(_init_{uid},200);return;}}
-          var pages={pages_json},total={total},ps={_PAGE_SIZE},tp={total_pages},cp=0;
-          function go(p){{p=Math.max(0,Math.min(tp-1,p));cp=p;
-            el.innerHTML=pages[p];
-            var s=p*ps+1,e=Math.min((p+1)*ps,total);
-            var i=document.getElementById('info_{uid}');
-            if(i)i.textContent='Showing '+s+'\\u2013'+e+' of '+total.toLocaleString();
-            var l=document.getElementById('pglbl_{uid}');
-            if(l)l.textContent=(p+1)+' / '+tp;}}
-          var bf=document.getElementById('bf_{uid}'),bp=document.getElementById('bp_{uid}'),
-              bn=document.getElementById('bn_{uid}'),bl=document.getElementById('bl_{uid}');
-          if(bf)bf.onclick=function(){{go(0);}};if(bp)bp.onclick=function(){{go(cp-1);}};
-          if(bn)bn.onclick=function(){{go(cp+1);}};if(bl)bl.onclick=function(){{go(tp-1);}};
-        }})();''')
+    _page()
 
 
-# def show_detail(fa, state):
 def show_detail(fa, state, on_close=None):
-    s = fa.stats
-    if not s:
+    if not fa.stats:
         notify("No data", "warning"); return
     if not fa.ensure_grid():
         notify("Could not load grid data", "negative"); return
 
-    nominal_mm = fa.nominal_in * 25.4
-    min_mm = fa.minimum_mm if fa.minimum_mm > 0 else None
-    full_stats = calculate_cleanliness(
-        fa.grid_file.grid_data, nominal_mm, min_mm,
-        fa.grid_file.row_labels, fa.grid_file.col_labels,
-    )
-    detail = {"s": full_stats}
+    fa.recalculate(detailed=True)
+    detail = {
+        "s": fa.stats,
+        "tab": "Problems",
+        "bm_page": 0,
+        "reviews": get_cell_reviews(fa.file_id) if fa.file_id else {},
+    }
 
     with ui.dialog() as dlg, ui.card().classes("detail-dlg-card").style(
         "width:725px;max-width:94vw;max-height:88vh;padding:0;"
         "display:flex;flex-direction:column;overflow:hidden;border-radius:12px"
     ):
+        # Fires for the X button, Esc and a backdrop click alike
+        dlg.on_value_change(lambda e: on_close() if on_close and not e.value else None)
+
+        # A-scan viewer dialogs live here, outside the refreshable body, so
+        # refreshing the body after a review does not destroy an open viewer.
+        viewer_host = ui.element("div")
+
         # ── Header ───────────────────────────────────────────────────
         with ui.element("div").style(
             "background:var(--c-primary);color:#fff;padding:12px 25px;"
@@ -256,38 +263,33 @@ def show_detail(fa, state, on_close=None):
             with ui.column().classes("gap-0"):
                 ui.label(fa.filename).style("font-size:1.31rem;font-weight:600;letter-spacing:-.2px")
                 ui.label(f"Grid: {fa.size_str}").style("font-size:.93rem;opacity:.65")
-            # ui.button(icon="close", on_click=dlg.close).props("flat dense round").style("color:#fff")
-            def _close_detail():
-                dlg.close()
-                if on_close:
-                    on_close()
-            ui.button(icon="close", on_click=_close_detail).props("flat dense round").style("color:#fff")
+            ui.button(icon="close", on_click=dlg.close).props("flat dense round").style("color:#fff")
 
-        # ── Settings bar ─────────────────────────────────────────────
         # ── Settings bar ─────────────────────────────────────────────
         with ui.element("div").style(
             "background:var(--c-card);border-bottom:1px solid var(--c-border);"
             "padding:8px 25px;display:flex;align-items:center;gap:10px;"
             "flex-shrink:0;width:100%;box-sizing:border-box;justify-content:center"
         ):
-            # Recalc function (called automatically on any change)
-            def _recalc():
-                fa.pipe_type = pt_sel.value
-                fa.joint_type = jt_sel.value
-                fa.nominal_in = nom_inp.value or fa.nominal_in
-                fa.minimum_mm = min_inp.value or 0.0
-                if fa.file_id:
+            def _recalc(force=False):
+                """Apply the settings bar and rescore. No-op if nothing changed."""
+                new = (pt_sel.value, jt_sel.value,
+                       nom_inp.value or fa.nominal_in, min_inp.value or 0.0)
+                old = (fa.pipe_type, fa.joint_type, fa.nominal_in, fa.minimum_mm)
+                if new == old and not force:
+                    return
+                fa.pipe_type, fa.joint_type, fa.nominal_in, fa.minimum_mm = new
+                if fa.file_id and new != old:
                     update_file(fa.file_id, pipe_type=fa.pipe_type,
                                 joint_type=fa.joint_type, nominal_in=fa.nominal_in,
                                 minimum_mm=fa.minimum_mm)
-                fa.recalculate_and_persist()
-                nm = fa.nominal_in * 25.4
-                mm = fa.minimum_mm if fa.minimum_mm > 0 else None
-                detail["s"] = calculate_cleanliness(
-                    fa.grid_file.grid_data, nm, mm,
-                    fa.grid_file.row_labels, fa.grid_file.col_labels,
-                )
+                fa.recalculate_and_persist(detailed=True)
+                detail["s"] = fa.stats
+                detail["bm_page"] = 0 if new != old else detail["bm_page"]
                 body_area.refresh()
+
+            def _preset_nominal(pt, jt):
+                return round(get_nominal(state.presets, fa.manufacturer or state.manufacturer, pt, jt), 4)
 
             ui.label("Pipe").style("font-size:.88rem;color:var(--c-muted);font-weight:600")
             pt_sel = ui.select(
@@ -301,12 +303,14 @@ def show_detail(fa, state, on_close=None):
                 jts = get_joint_types(e.value)
                 jt_sel.options = jts; jt_sel.value = jts[0]
                 jt_sel.set_visibility(len(jts) > 1)
-                nom_inp.value = round(get_nominal(state.presets, state.manufacturer, e.value, jts[0]), 4)
-                ui.timer(0.05, _recalc, once=True)
+                nom_inp.value = _preset_nominal(e.value, jts[0])
+                _recalc()
             pt_sel.on_value_change(_pt_ch)
             def _jt_ch(e):
-                nom_inp.value = round(get_nominal(state.presets, state.manufacturer, pt_sel.value, e.value), 4)
-                ui.timer(0.05, _recalc, once=True)
+                if e.value is None:
+                    return
+                nom_inp.value = _preset_nominal(pt_sel.value, e.value)
+                _recalc()
             jt_sel.on_value_change(_jt_ch)
 
             sep()
@@ -324,17 +328,23 @@ def show_detail(fa, state, on_close=None):
             ui.label("Min Real").style("font-size:.88rem;color:var(--c-muted);font-weight:600")
             min_inp = ui.number(
                 value=fa.minimum_mm if fa.minimum_mm > 0 else None,
-                placeholder="\u2014", step=0.1, min=0,
+                placeholder="—", step=0.1, min=0,
             ).props("dense outlined").style("width:80px").classes("tb-num dlg-input")
             ui.label("mm").style("font-size:.88rem;color:var(--c-muted)")
             min_inp.on("blur", lambda _: _recalc())
             min_inp.on("keydown.enter", lambda _: _recalc())
 
+        def _on_review_change():
+            detail["reviews"].clear()
+            if fa.file_id:
+                detail["reviews"].update(get_cell_reviews(fa.file_id))
+            _recalc(force=True)
+
         # ── Scrollable body ──────────────────────────────────────────
         @ui.refreshable
         def body_area():
             s = detail["s"]
-            nom_mm = fa.nominal_in * 25.4
+            nom_mm = fa.nominal_mm
 
             with ui.element("div").style(
                 "flex:1;overflow-y:scroll;overflow-x:hidden;padding:18px 25px;"
@@ -343,9 +353,6 @@ def show_detail(fa, state, on_close=None):
               with ui.element("div").style("width:100%;overflow:hidden"):
 
                 # Hero row
-                # with ui.element("div").style(
-                #     "display:flex;align-items:center;gap:20px;margin-bottom:18px"
-                # ):
                 with ui.element("div").style(
                     "display:flex;align-items:center;gap:20px;margin-bottom:18px;"
                     "max-width:575px;margin-left:auto;margin-right:auto"
@@ -369,7 +376,7 @@ def show_detail(fa, state, on_close=None):
                             f"<b>{s.total_filtered:,}</b> filtered ({_pct(s.total_filtered, s.total_cells)})",
                         ]
                         if s.min_value is not None:
-                            facts.append(f"Range: <b>{s.min_value:.2f}</b> \u2013 <b>{s.max_value:.2f}</b> mm (mean <b>{s.mean_value:.2f}</b>)")
+                            facts.append(f"Range: <b>{s.min_value:.2f}</b> – <b>{s.max_value:.2f}</b> mm (mean <b>{s.mean_value:.2f}</b>)")
                         if nom_mm > 0:
                             facts.append(f'Nominal: <b>{fa.nominal_in:.3f}"</b> ({nom_mm:.1f} mm)')
                         if fa.minimum_mm > 0:
@@ -382,26 +389,25 @@ def show_detail(fa, state, on_close=None):
                     "border-radius:10px;padding:12px 18px;margin-bottom:15px;"
                     "max-width:575px;margin-left:auto;margin-right:auto"
                 ):
-                        
                     ui.label("Cell Composition").style(
                         "font-size:.88rem;font-weight:700;color:var(--c-primary);"
                         "text-transform:uppercase;letter-spacing:.4px;margin-bottom:5px"
                     )
                     # Split above into normal vs infinite
                     above_normal = above_inf = 0
-                    if s.problem_cells:
-                        for pc in s.problem_cells:
-                            if pc.issue == "above":
-                                if pc.value >= _INFINITE_THRESHOLD:
-                                    above_inf += 1
-                                else:
-                                    above_normal += 1
+                    for pc in s.problem_cells:
+                        if pc.issue == "above":
+                            if pc.value >= _INFINITE_THRESHOLD:
+                                above_inf += 1
+                            else:
+                                above_normal += 1
                     rows = [
                         ("Valid cells",           s.valid_cells,     s.total_cells, "var(--c-good)", "&#x2713;"),
+                        (" incl. real < min", s.below_min_real, s.total_cells, "#16a34a",       "&#x2713;"),
                         ("Empty / zero",          s.empty_or_zero,   s.total_cells, "#94a3b8",       "&#x25CB;"),
                         ("Negative",              s.negative_values, s.total_cells, "var(--c-warn)", "&#x2212;"),
                         ("Above max",             above_normal,      s.total_cells, "var(--c-warn)", "&#x2191;"),
-                        ("Infinite (\u22651000)",  above_inf,         s.total_cells, "#7c3aed",       "&#x221E;"),
+                        ("Infinite (≥1000)",  above_inf,         s.total_cells, "#7c3aed",       "&#x221E;"),
                         ("Below min real",        s.below_minimum,   s.total_cells, "var(--c-fail)", "&#x2193;"),
                     ]
                     ui.html("".join(
@@ -409,23 +415,24 @@ def show_detail(fa, state, on_close=None):
                         for lbl, cnt, tot, clr, ico in rows if cnt > 0 or lbl == "Valid cells"
                     ))
 
-                # Tabs
-                with ui.tabs().props(
+                # Tabs (selected tab survives a refresh)
+                with ui.tabs(value=detail["tab"]).props(
                     "dense inline-label no-caps active-color=primary indicator-color=primary"
                 ).classes("w-full").style("border-bottom:2px solid var(--c-border);margin-bottom:8px;width:100%") as tabs:
-                    t_prob = ui.tab("Problems", icon="warning")
-                    t_break = ui.tab("Breakdown", icon="analytics")
-                    t_bmin = ui.tab("Below Min Real", icon="arrow_downward")
+                    ui.tab("Problems", icon="warning")
+                    ui.tab("Breakdown", icon="analytics")
+                    ui.tab("Below Min Real", icon="arrow_downward")
+                tabs.on_value_change(lambda e: detail.__setitem__("tab", e.value))
 
-                with ui.tab_panels(tabs, value=t_prob).props(':animated="false"').classes("w-full").style(
+                with ui.tab_panels(tabs, value=detail["tab"]).props(':animated="false"').classes("w-full").style(
                     "min-height:250px;width:100%"
                 ):
-                    with ui.tab_panel(t_prob).style("padding:5px 0;width:100%"):
+                    with ui.tab_panel("Problems").style("padding:5px 0;width:100%"):
                         _tab_problems(s)
-                    with ui.tab_panel(t_break).style("padding:4px 0;width:100%"):
+                    with ui.tab_panel("Breakdown").style("padding:4px 0;width:100%"):
                         _tab_breakdown(fa, s)
-                    with ui.tab_panel(t_bmin).style("padding:4px 0;width:100%"):
-                        _tab_below_min(fa, s)
+                    with ui.tab_panel("Below Min Real").style("padding:4px 0;width:100%"):
+                        _tab_below_min(fa, s, detail, viewer_host, _on_review_change)
 
         body_area()
 
@@ -453,8 +460,8 @@ def _tab_problems(s):
         "empty":     ("Empty / Zero",               "var(--c-muted)",  "radio_button_unchecked"),
         "negative":  ("Negative Values",             "var(--c-warn)",   "remove_circle_outline"),
         "above":     ("Above Max (<1000)",           "var(--c-warn)",   "arrow_upward"),
-        "infinite":  ("Infinite Values (\u22651000)", "#7c3aed",         "all_inclusive"),
-        "below_min": ("Below Min Real",              "var(--c-fail)",   "arrow_downward"),
+        "infinite":  ("Infinite Values (≥1000)", "#7c3aed",         "all_inclusive"),
+        "below_min": ("Below Min Real (unconfirmed)", "var(--c-fail)",  "arrow_downward"),
     }
 
     with ui.element("div").style("display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"):
@@ -474,7 +481,7 @@ def _tab_problems(s):
         cells = groups.get(k, [])
         if not cells: continue
         with ui.expansion(
-            f"{lbl} \u2014 {len(cells):,} cells", icon=ico,
+            f"{lbl} — {len(cells):,} cells", icon=ico,
         ).classes("w-full mb-1").props(
             "dense header-class=text-weight-medium"
             + (" default-opened" if k not in ("empty",) else "")
@@ -484,7 +491,7 @@ def _tab_problems(s):
                 [("Row (mm)", ""), ("Col (°)", ""), ("Value (mm)", ""), ("Issue", "")],
                 lambda c: [
                     (c.row_pos, ""), (c.col_pos, ""),
-                    (f"{c.value:.3f}" if c.value else "\u2014", ""),
+                    (f"{c.value:.3f}" if c.value else "—", ""),
                     ("infinite" if c.issue == "above" and c.value >= _INFINITE_THRESHOLD
                      else c.issue, "color:var(--c-muted)"),
                 ],
@@ -494,7 +501,7 @@ def _tab_problems(s):
 # ── Tab: Breakdown ───────────────────────────────────────────────────────────
 
 def _tab_breakdown(fa, s):
-    nom = fa.nominal_in * 25.4
+    nom = fa.nominal_mm
     if not s.has_nominal or nom <= 0:
         with ui.element("div").style("text-align:center;padding:25px"):
             ui.icon("info", size="35px").style("color:var(--c-muted)")
@@ -516,7 +523,7 @@ def _tab_breakdown(fa, s):
                 "background:var(--c-bg);border:1px solid var(--c-border);border-radius:8px"
             ):
                 ui.label(f"{cnt:,}").style(f"font-size:1.03rem;font-weight:700;color:{clr}")
-                ui.label(f"{lbl} ({pct})").style("font-size:.88rem;color:var(--c-muted)")
+                ui.label(f"{lbl} ({pct} of valid)").style("font-size:.88rem;color:var(--c-muted)")
 
     for lbl, cnt, cells, thresh, clr in levels:
         if not cells: continue
@@ -536,34 +543,30 @@ def _tab_breakdown(fa, s):
 
 # ── Tab: Below Min Real ──────────────────────────────────────────────────────
 
-
-def _tab_below_min(fa, s):
+def _tab_below_min(fa, s, detail, viewer_host, on_review_change):
     if fa.minimum_mm <= 0:
         with ui.element("div").style("text-align:center;padding:25px"):
             ui.icon("tune", size="35px").style("color:var(--c-muted)")
             ui.label("No minimum real threshold set").style(
                 "color:var(--c-muted);margin-top:5px;font-size:1.03rem")
-            ui.label('Set a value in "Min Real" above and click Recalculate.').style(
+            ui.label('Set a value in "Min Real" above.').style(
                 "color:var(--c-muted);font-size:.95rem;margin-top:2px")
         return
 
-    below_cells = [pc for pc in (s.problem_cells or []) if pc.issue == "below_min"]
+    below_cells = s.below_min_cells
     cnt = len(below_cells)
-    pct = _pct(cnt, s.valid_cells)
-    nom_mm = fa.nominal_in * 25.4
+    nom_mm = fa.nominal_mm
+    reviews = detail["reviews"]
 
-    # Load existing reviews
-    reviews = {}
-    if fa.file_id:
-        from core.storage import get_cell_reviews
-        reviews = get_cell_reviews(fa.file_id)
-
-    reviewed_real = sum(1 for r in reviews.values() if r["is_real"])
-    reviewed_not_real = sum(1 for r in reviews.values() if not r["is_real"])
+    # Count only reviews of cells that are below the current threshold;
+    # reviews of cells above it are kept but no longer relevant.
+    current = [reviews.get((c.row_idx, c.col_idx)) for c in below_cells]
+    reviewed_real = sum(1 for r in current if r and r["is_real"])
+    reviewed_not_real = sum(1 for r in current if r and not r["is_real"])
     unreviewed = cnt - reviewed_real - reviewed_not_real
 
     with ui.element("div").style("width:650px;max-width:100%"):
-            
+
         # ── Summary card ─────────────────────────────────────────────
         with ui.element("div").style(
             "background:var(--c-bg);border:1px solid var(--c-border);"
@@ -583,9 +586,9 @@ def _tab_below_min(fa, s):
                 ui.element("div").style("width:1px;height:32px;background:var(--c-border)")
                 ui.html(
                     f'<span style="font-size:.93rem;color:var(--c-text)">'
-                    f'Threshold: <b>{fa.minimum_mm:.1f} mm</b> \u00B7 '
-                    f'{pct} of valid \u00B7 '
-                    f'Nominal: {fa.nominal_in:.3f}\u2033 ({nom_mm:.1f} mm)</span>'
+                    f'Threshold: <b>{fa.minimum_mm:.1f} mm</b> · '
+                    f'{_pct(cnt, s.total_cells)} of cells · '
+                    f'Nominal: {fa.nominal_in:.3f}″ ({nom_mm:.1f} mm)</span>'
                 )
 
             # Row 2: review progress (only if any reviews exist)
@@ -598,12 +601,11 @@ def _tab_below_min(fa, s):
                     ui.icon("fact_check").style("font-size:18px;color:var(--c-primary);opacity:.6")
                     ui.html(
                         f'<span style="font-size:.9rem">'
-                        f'<b style="color:var(--c-good)">{reviewed_real}</b> real'
-                        f' \u00B7 <b style="color:var(--c-fail)">{reviewed_not_real}</b> not real'
-                        f' \u00B7 <span style="color:var(--c-muted)">{unreviewed} remaining</span>'
+                        f'<b style="color:var(--c-good)">{reviewed_real}</b> real (counted valid)'
+                        f' · <b style="color:var(--c-fail)">{reviewed_not_real}</b> not real'
+                        f' · <span style="color:var(--c-muted)">{unreviewed} remaining</span>'
                         f'</span>'
                     )
-                    # Progress bar
                     if cnt > 0:
                         done_pct = (reviewed_real + reviewed_not_real) / cnt * 100
                         with ui.element("div").style(
@@ -622,8 +624,6 @@ def _tab_below_min(fa, s):
             return
 
         # ── A-Scan file path + actions ───────────────────────────────
-        ascan_cache = {"idx": None, "path": ""}
-
         with ui.element("div").style(
             "display:flex;align-items:center;gap:8px;margin-bottom:12px;"
             "padding:10px 14px;background:#eff6ff;border-radius:8px;"
@@ -639,37 +639,21 @@ def _tab_below_min(fa, s):
             ).props("dense outlined").style("flex:1;min-width:200px;font-size:.9rem")
 
             def _save_path():
-                path = ascan_inp.value.strip()
+                path = clean_path(ascan_inp.value)
+                if path != ascan_inp.value:
+                    ascan_inp.value = path
+                if path == fa.ascan_path:
+                    return
                 fa.ascan_path = path
-                ascan_cache["idx"] = None
-                ascan_cache["path"] = ""
                 if fa.file_id:
-                    from core.storage import update_ascan_path
                     update_ascan_path(fa.file_id, path)
                 if path:
                     notify("A-scan path saved")
             ascan_inp.on("blur", lambda _: _save_path())
             ascan_inp.on("keydown.enter", lambda _: _save_path())
 
-            # Browse button — opens native file dialog
             async def _browse():
-                import asyncio
-                def _pick():
-                    try:
-                        import tkinter as tk
-                        from tkinter import filedialog
-                        root = tk.Tk()
-                        root.withdraw()
-                        root.attributes("-topmost", True)
-                        path = filedialog.askopenfilename(
-                            title="Select A-Scan TXT file",
-                            filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
-                        )
-                        root.destroy()
-                        return path
-                    except Exception:
-                        return ""
-                path = await asyncio.to_thread(_pick)
+                path = await pick_file("Select A-Scan TXT file")
                 if path:
                     ascan_inp.set_value(path)
                     _save_path()
@@ -678,29 +662,20 @@ def _tab_below_min(fa, s):
                 "flat dense color=primary"
             ).tooltip("Browse for file")
 
-            # Test button
             test_btn = ui.button("Test", icon="search").props(
                 "unelevated color=primary no-caps size=sm"
             ).tooltip("Verify the file can be read")
 
             async def _index_file():
-                path = ascan_inp.value.strip()
-                if not path:
+                _save_path()
+                if not fa.ascan_path:
                     notify("Enter a file path first", "warning")
                     return
                 test_btn.props("loading")
                 try:
-                    import asyncio
-                    from core.ascan import index_ascan_file
-                    idx = await asyncio.to_thread(index_ascan_file, path)
-                    if idx is None:
-                        notify("Could not read file — check path", "negative")
-                        return
-                    ascan_cache["idx"] = idx
-                    ascan_cache["path"] = path
-                    notify(f"Indexed {idx.count} A-scan positions")
-                except Exception as e:
-                    notify(f"Error: {e}", "negative")
+                    idx = await _load_index(fa.ascan_path)
+                    if idx is not None:
+                        notify(f"Indexed {idx.count} A-scan positions")
                 finally:
                     test_btn.props(remove="loading")
 
@@ -708,82 +683,71 @@ def _tab_below_min(fa, s):
 
             ui.element("div").style("width:1px;height:24px;background:#bfdbfe")
 
-            # Batch export button
-            export_btn = ui.button("Export All PNGs", icon="save_alt").props(
+            export_btn = ui.button("Export All SVGs", icon="save_alt").props(
                 "flat no-caps size=sm color=grey-8"
-            ).tooltip("Export all A-scan waveforms to a folder")
+            ).tooltip("Save every below-min A-scan (with review cursors) as SVG files in a folder")
 
             async def _batch_export():
-                if not ascan_inp.value.strip():
+                _save_path()
+                if not fa.ascan_path:
                     notify("Set A-scan file path first", "warning")
                     return
-                import asyncio
-                # Pick output folder
-                def _pick_folder():
-                    try:
-                        import tkinter as tk
-                        from tkinter import filedialog
-                        root = tk.Tk()
-                        root.withdraw()
-                        root.attributes("-topmost", True)
-                        folder = filedialog.askdirectory(title="Select folder for A-scan PNGs")
-                        root.destroy()
-                        return folder
-                    except Exception:
-                        return ""
-                folder = await asyncio.to_thread(_pick_folder)
+                folder = await pick_folder("Select folder for A-scan SVGs")
                 if not folder:
                     return
-
-                # Ensure index
-                idx = ascan_cache.get("idx")
-                if idx is None or ascan_cache.get("path") != fa.ascan_path:
-                    from core.ascan import index_ascan_file
-                    export_btn.props("loading")
-                    try:
-                        idx = await asyncio.to_thread(index_ascan_file, fa.ascan_path)
-                        if idx is None:
-                            notify("Could not read file", "negative")
-                            return
-                        ascan_cache["idx"] = idx
-                        ascan_cache["path"] = fa.ascan_path
-                    finally:
-                        export_btn.props(remove="loading")
-
-                # Do export to chosen folder
-                from views.ascan_viewer import _do_batch_export_to_folder
+                from views.ascan_viewer import export_svgs_to_folder
                 export_btn.props("loading")
                 try:
-                    await _do_batch_export_to_folder(fa, below_cells, ascan_cache, reviews, folder)
+                    idx = await _load_index(fa.ascan_path)
+                    if idx is None:
+                        return
+                    count, total = await asyncio.to_thread(
+                        export_svgs_to_folder, fa, below_cells, idx, reviews, folder)
+                    notify(f"Exported {count}/{total} A-scans to {folder}")
+                except Exception as e:
+                    log.exception("A-scan batch export failed")
+                    notify(f"Export failed: {e}", "negative")
                 finally:
                     export_btn.props(remove="loading")
 
             export_btn.on_click(_batch_export)
 
-
-
         # ── Cell table with review status ────────────────────────────
         _paginated_table_with_ascan(
-            below_cells, fa, reviews, nom_mm, ascan_cache,   
+            below_cells, fa, detail, nom_mm, viewer_host, on_review_change,
         )
 
 
-def _paginated_table_with_ascan(cells, fa, reviews, nom_mm, ascan_cache):
+async def _load_index(path):
+    """Index (or fetch the cached index of) an A-scan file, notifying on failure."""
+    from core.ascan import get_index
+    try:
+        idx = await asyncio.to_thread(get_index, path)
+    except Exception as e:
+        log.exception("A-scan indexing failed")
+        notify(f"Could not read A-scan file: {e}", "negative")
+        return None
+    if idx is None:
+        notify("Could not read A-scan file — check path", "negative")
+    elif idx.count == 0:
+        notify("No 'X Position = …, Y Position = …' blocks found in this file", "warning")
+        return None
+    return idx
+
+
+def _paginated_table_with_ascan(cells, fa, detail, nom_mm, viewer_host, on_review_change):
     """Paginated table for below-min cells with A-scan review integration."""
     from views.ascan_viewer import show_ascan_viewer
-    from core.ascan import index_ascan_file, get_ascan_for_cell
+    from core.ascan import get_ascan_for_cell
 
-    PAGE = 50
-    page_state = {"p": 0}
+    reviews = detail["reviews"]
     total = len(cells)
-    max_page = max(0, (total - 1) // PAGE)
+    detail["bm_page"] = min(detail["bm_page"], max(0, (total - 1) // _PAGE_SIZE))
 
     @ui.refreshable
     def _table():
-        p = page_state["p"]
-        start = p * PAGE
-        end = min(start + PAGE, total)
-        page_cells = cells[start:end]
+        start = detail["bm_page"] * _PAGE_SIZE
+        page_cells = cells[start:start + _PAGE_SIZE]
 
         # Table header
         cols = "90px 90px 90px 100px 90px 100px 90px"
@@ -796,11 +760,9 @@ def _paginated_table_with_ascan(cells, fa, reviews, nom_mm, ascan_cache):
                 ui.label(h).style("text-align:center")
 
         for i, c in enumerate(page_cells):
-            key = (c.row_idx, c.col_idx)
-            rev = reviews.get(key)
+            rev = reviews.get((c.row_idx, c.col_idx))
             bg = "#f8fafc" if i % 2 else "#fff"
 
-            # Review status styling
             if rev:
                 if rev["is_real"]:
                     status_html = '<span style="color:var(--c-good);font-weight:600">✓ Real</span>'
@@ -827,74 +789,43 @@ def _paginated_table_with_ascan(cells, fa, reviews, nom_mm, ascan_cache):
                 ui.label(f"{fa.minimum_mm - c.value:.3f}").style("color:var(--c-fail)")
                 ui.html(status_html)
 
-                async def _open_ascan(cell=c, review=rev, cell_idx=start + i):
+                async def _open_ascan(cell=c, cell_idx=start + i):
+                    if not fa.ascan_path:
+                        notify("Set A-scan file path first", "warning")
+                        return
+                    idx = await _load_index(fa.ascan_path)
+                    if idx is None:
+                        return
                     try:
-                        if not fa.ascan_path:
-                            notify("Set A-scan file path first", "warning")
-                            return
-                        idx = ascan_cache.get("idx")
-                        if idx is None or ascan_cache.get("path") != fa.ascan_path:
-                            import asyncio
-                            spinner = ui.spinner("dots", size="sm")
-                            try:
-                                notify("Indexing A-scan file…", "info")
-                                idx = await asyncio.to_thread(index_ascan_file, fa.ascan_path)
-                                if idx is None:
-                                    notify("Could not read A-scan file — check path", "negative")
-                                    return
-                                ascan_cache["idx"] = idx
-                                ascan_cache["path"] = fa.ascan_path
-                            finally:
-                                spinner.delete()
-                        ascan = get_ascan_for_cell(idx, cell.row_pos, cell.col_pos)
-                        if ascan is None:
-                            notify(f"No A-scan for ({cell.row_pos}, {cell.col_pos})", "warning")
-                            return
+                        ascan = await asyncio.to_thread(
+                            get_ascan_for_cell, idx, cell.row_pos, cell.col_pos)
+                    except Exception as e:
+                        log.exception("Reading A-scan failed")
+                        notify(f"A-scan error: {e}", "negative")
+                        return
+                    if ascan is None:
+                        notify(f"No A-scan for ({cell.row_pos}, {cell.col_pos})", "warning")
+                        return
+                    viewer_host.clear()
+                    with viewer_host:
                         show_ascan_viewer(
                             ascan=ascan, cell=cell, fa=fa,
-                            existing_review=review,
-                            on_review_change=lambda: _refresh_reviews(),
+                            on_review_change=on_review_change,
                             all_cells=cells,
                             current_cell_idx=cell_idx,
-                            ascan_cache=ascan_cache,
+                            ascan_index=idx,
                             reviews=reviews,
                         )
-                    except Exception as e:
-                        notify(f"A-scan error: {e}", "negative")
 
                 ui.button(icon="show_chart", on_click=_open_ascan).props(
                     "flat dense round size=sm color=primary"
                 ).tooltip("View A-Scan")
 
-        # Pagination
-        if total > PAGE:
-            with ui.element("div").style(
-                "display:flex;align-items:center;gap:8px;padding:8px 10px;"
-                "justify-content:center;background:#f8fafc;border-radius:0 0 8px 8px"
-            ):
-                def _prev():
-                    if page_state["p"] > 0:
-                        page_state["p"] -= 1
-                        _table.refresh()
-                def _next():
-                    if page_state["p"] < max_page:
-                        page_state["p"] += 1
-                        _table.refresh()
-                ui.button(icon="chevron_left", on_click=_prev).props("flat dense round size=sm")
-                ui.label(f"{start + 1}-{end} of {total}").style(
-                    "font-size:.88rem;color:var(--c-muted);min-width:100px;text-align:center"
-                )
-                ui.button(icon="chevron_right", on_click=_next).props("flat dense round size=sm")
-
-    def _refresh_reviews():
-        """Reload reviews from DB and refresh the table."""
-        if fa.file_id:
-            from core.storage import get_cell_reviews
-            reviews.clear()
-            reviews.update(get_cell_reviews(fa.file_id))
-        _table.refresh()
+        if total > _PAGE_SIZE:
+            _pager(detail, total, _table.refresh, key="bm_page")
 
     _table()
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Presets Management Dialog
@@ -943,7 +874,7 @@ def show_presets_dialog(state):
                             placeholder="New model name"
                         ).props("dense outlined").style("flex:1;font-size:1rem")
                         def _add():
-                            name = new_name.value.strip()
+                            name = (new_name.value or "").strip()
                             if not name: notify("Enter a name", "warning"); return
                             if name in state.presets: notify("Already exists", "warning"); return
                             add_manufacturer(state.presets, name)
@@ -1006,8 +937,15 @@ def show_presets_dialog(state):
                                                 "font-size:.85rem;color:var(--c-muted)"
                                             )
                                             def _auto_sv(m=mfr_name, p2=pt_name, j=jt_name, n=ni, d=di):
-                                                state.presets[m][p2][j]["nominal_wall_in"] = n.value
-                                                state.presets[m][p2][j]["external_diameter_in"] = d.value
+                                                entry = state.presets[m][p2][j]
+                                                if not n.value or n.value <= 0:
+                                                    n.value = entry["nominal_wall_in"]
+                                                    notify("Nominal must be greater than 0", "warning")
+                                                    return
+                                                if (entry["nominal_wall_in"], entry["external_diameter_in"]) == (n.value, d.value):
+                                                    return
+                                                entry["nominal_wall_in"] = n.value
+                                                entry["external_diameter_in"] = d.value
                                                 save_presets(state.presets)
                                             ni.on("blur", lambda _, fn=_auto_sv: fn())
                                             ni.on("keydown.enter", lambda _, fn=_auto_sv: fn())

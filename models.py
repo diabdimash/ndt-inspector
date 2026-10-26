@@ -157,12 +157,11 @@ class FileAnalysis:
             "mean_value": s.mean_value if s else None,
         }
         if include_cells and s:
+            reviews = get_cell_reviews(self.file_id) if self.file_id else {}
             if cell_filter == "below_min":
-                # Every below-min cell, with its review outcome
-                reviews = get_cell_reviews(self.file_id) if self.file_id else {}
+                # Every below-min cell, including those confirmed real
                 cells = s.below_min_cells
             else:
-                reviews = {}
                 cells = s.problem_cells
             d["problem_cells"] = []
             for c in cells:

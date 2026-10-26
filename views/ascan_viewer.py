@@ -5,17 +5,21 @@ Features:
   - Amplitude vs depth (mm) plot with draggable front/back wall cursors
   - Live thickness readout in mm
   - Prev/Next navigation arrows flanking the graph
-  - Save individual PNG, batch export all A-scans
-  - Mark cells as Real / Not Real with persistence
+  - Save individual PNG, batch export all A-scans as SVG
+  - Mark cells as Real / Not Real with persistence (and clear a review)
 """
 
+import logging
 import math
+import os
 import uuid
 from nicegui import ui
 
-from ui_common import notify
-from core.ascan import AScanData
-from core.storage import upsert_cell_review
+from ui_common import notify, safe_filename
+from core.ascan import AScanData, get_ascan_for_cell
+from core.storage import upsert_cell_review, delete_cell_review, get_cell_reviews
+
+log = logging.getLogger(__name__)
 
 
 # ── SVG builder ─────────────────────────────────────────────────────────────
@@ -25,7 +29,19 @@ def _ns_to_mm(ns: float, velocity: float) -> float:
     return ns * velocity / 2e6
 
 
-def _build_svg_html(ascan: AScanData, uid: str) -> str:
+def _initial_cursors_ns(ascan: AScanData, front_ns=None, back_ns=None):
+    """Saved cursor positions, or defaults at 30% / 65% of the time window."""
+    times = ascan.time_axis_ns
+    t_min, t_max = times[0], times[-1]
+    t_range = t_max - t_min if t_max > t_min else 1
+    if front_ns is None:
+        front_ns = t_min + t_range * 0.3
+    if back_ns is None:
+        back_ns = t_min + t_range * 0.65
+    return front_ns, back_ns
+
+
+def _build_svg_html(ascan: AScanData, uid: str, init_front_ns=None, init_back_ns=None) -> str:
     """Build SVG waveform — no border card, detailed axes, interactive crosshair."""
     amps = ascan.amplitudes
     times = ascan.time_axis_ns
@@ -166,10 +182,17 @@ def _build_svg_html(ascan: AScanData, uid: str) -> str:
         f'</div>'
     )
 
+    # Cursor values are on the <svg> from the start, so saving a review
+    # before the cursor script has run still records the real positions.
+    f_ns, b_ns = _initial_cursors_ns(ascan, init_front_ns, init_back_ns)
+    thick = abs(_ns_to_mm(b_ns, vel) - _ns_to_mm(f_ns, vel))
+    data_attrs = (f'data-front-ns="{f_ns:.2f}" data-back-ns="{b_ns:.2f}" '
+                  f'data-thick-mm="{thick:.4f}"')
+
     return (
         f'<div id="ascan-wrap-{uid}" style="user-select:none">'
         f'<svg width="{W}" height="{H}" style="background:transparent;'
-        f'cursor:crosshair;display:block" id="svg-{uid}">'
+        f'cursor:crosshair;display:block" id="svg-{uid}" {data_attrs}>'
         f'{tick_svg}'
         # Plot area border — just L and bottom axis lines
         f'<line x1="{PAD_L}" y1="{PAD_T}" x2="{PAD_L}" y2="{PAD_T + ph}"'
@@ -216,10 +239,7 @@ def _build_cursor_js(uid: str, ascan: AScanData, init_front_ns, init_back_ns) ->
     t_range = t_max - t_min if t_max > t_min else 1
     n = len(ascan.amplitudes)
 
-    if init_front_ns is None:
-        init_front_ns = t_min + t_range * 0.3
-    if init_back_ns is None:
-        init_back_ns = t_min + t_range * 0.65
+    init_front_ns, init_back_ns = _initial_cursors_ns(ascan, init_front_ns, init_back_ns)
 
     init_front_mm = _ns_to_mm(init_front_ns, vel)
     init_back_mm = _ns_to_mm(init_back_ns, vel)
@@ -341,15 +361,22 @@ def _build_cursor_js(uid: str, ascan: AScanData, init_front_ns, init_back_ns) ->
         'xtbg.setAttribute("visibility","hidden");'
         'e.preventDefault();'
         '});'
-        'document.addEventListener("mousemove",function(e){'
-        'if(!dr)return;'
+        # Document-level drag handlers: replace the previous viewer's
+        # handlers instead of piling up a new pair on every navigation.
+        'if(window._ascanMove){'
+        'document.removeEventListener("mousemove",window._ascanMove);'
+        'document.removeEventListener("mouseup",window._ascanUp);}'
+        'window._ascanMove=function(e){'
+        'if(!dr||!document.body.contains(svg))return;'
         'var r=svg.getBoundingClientRect();'
         'var mx=cl(e.clientX-r.left);'
         'var m=x2m(mx);'
         'if(dr==="f")fM=m;else bM=m;'
         'upd();'
-        '});'
-        'document.addEventListener("mouseup",function(){dr=null;});'
+        '};'
+        'window._ascanUp=function(){dr=null;};'
+        'document.addEventListener("mousemove",window._ascanMove);'
+        'document.addEventListener("mouseup",window._ascanUp);'
         '})();'
     )
 
@@ -392,22 +419,22 @@ def show_ascan_viewer(
     ascan: AScanData,
     cell,
     fa,
-    existing_review: dict = None,
     on_review_change=None,
     all_cells=None,
     current_cell_idx=0,
-    ascan_cache=None,
+    ascan_index=None,
     reviews=None,
 ):
-    """Open A-scan viewer modal with navigation and export."""
-    from core.ascan import index_ascan_file, get_ascan_for_cell
+    """Open A-scan viewer modal with navigation and export.
 
-    nom_mm = fa.nominal_in * 25.4
+    ``reviews`` is the caller's {(row_idx, col_idx): review} dict; it is
+    reloaded in place after every change so the caller sees it too.
+    """
+    nom_mm = fa.nominal_mm
     nav = {"idx": current_cell_idx}
     can_nav = all_cells is not None and len(all_cells) > 1
-
-    init_front = existing_review.get("front_ns") if existing_review else None
-    init_back = existing_review.get("back_ns") if existing_review else None
+    if reviews is None:
+        reviews = get_cell_reviews(fa.file_id) if fa.file_id else {}
 
     with ui.dialog() as dlg, ui.card().style(
         "width:780px;max-width:95vw;padding:0;"
@@ -428,20 +455,26 @@ def show_ascan_viewer(
         # ── Content area ────────────────────────────────────────
         content_container = ui.element("div").style("width:100%")
 
+        def _reload_reviews():
+            if fa.file_id:
+                reviews.clear()
+                reviews.update(get_cell_reviews(fa.file_id))
+            if on_review_change:
+                on_review_change()
+
         @ui.refreshable
         def _render_content():
             c_idx = nav["idx"]
             c_cell = all_cells[c_idx] if all_cells else cell
-            c_key = (c_cell.row_idx, c_cell.col_idx)
-            c_rev = reviews.get(c_key) if reviews else existing_review
+            c_rev = reviews.get((c_cell.row_idx, c_cell.col_idx))
 
             c_ascan = ascan
-            if all_cells and ascan_cache and ascan_cache.get("idx"):
-                a = get_ascan_for_cell(
-                    ascan_cache["idx"], c_cell.row_pos, c_cell.col_pos
-                )
+            if all_cells and ascan_index is not None and c_idx != current_cell_idx:
+                a = get_ascan_for_cell(ascan_index, c_cell.row_pos, c_cell.col_pos)
                 if a:
                     c_ascan = a
+                else:
+                    notify(f"No A-scan for ({c_cell.row_pos}, {c_cell.col_pos})", "warning")
 
             c_uid = uuid.uuid4().hex[:8]
             c_init_front = c_rev.get("front_ns") if c_rev else None
@@ -468,7 +501,7 @@ def show_ascan_viewer(
 
                 # Graph
                 with ui.element("div").style("flex:1;min-width:0;display:flex;justify-content:center"):
-                    ui.html(_build_svg_html(c_ascan, c_uid))
+                    ui.html(_build_svg_html(c_ascan, c_uid, c_init_front, c_init_back))
 
                 # Right arrow
                 if can_nav:
@@ -488,7 +521,7 @@ def show_ascan_viewer(
                 bg = "#dcfce7" if is_r else "#fee2e2"
                 fg = "#166534" if is_r else "#991b1b"
                 prev_t = c_rev.get("calc_thickness_mm")
-                extra = f" \u00B7 {prev_t:.3f} mm" if prev_t else ""
+                extra = f" · {prev_t:.3f} mm" if prev_t else ""
                 with ui.element("div").style("padding:0 22px 8px 22px"):
                     ui.html(
                         f'<span style="display:inline-block;padding:2px 10px;'
@@ -503,11 +536,11 @@ def show_ascan_viewer(
                     result = await ui.run_javascript(
                         f'(function(){{'
                         f'var s=document.getElementById("svg-{s_uid}");'
-                        f'if(!s)return null;'
+                        f'if(!s||!s.dataset.frontNs)return null;'
                         f'return{{'
-                        f'front:parseFloat(s.dataset.frontNs||"0"),'
-                        f'back:parseFloat(s.dataset.backNs||"0"),'
-                        f'thickness:parseFloat(s.dataset.thickMm||"0")'
+                        f'front:parseFloat(s.dataset.frontNs),'
+                        f'back:parseFloat(s.dataset.backNs),'
+                        f'thickness:parseFloat(s.dataset.thickMm)'
                         f'}};'
                         f'}})()'
                     )
@@ -529,21 +562,21 @@ def show_ascan_viewer(
                     )
                     label = "Real" if is_real else "Not Real"
                     notify(f"Marked as {label}: ({s_cell.row_pos}, {s_cell.col_pos})")
-
-                    if reviews is not None:
-                        from core.storage import get_cell_reviews
-                        reviews.clear()
-                        reviews.update(get_cell_reviews(fa.file_id))
-
-                    if on_review_change:
-                        on_review_change()
+                    _reload_reviews()
 
                     if can_nav:
                         _navigate(1)
                     else:
                         dlg.close()
                 except Exception as e:
+                    log.exception("Saving review failed")
                     notify(f"Error saving: {e}", "negative")
+
+            def _clear_review(s_cell=c_cell):
+                delete_cell_review(fa.file_id, s_cell.row_idx, s_cell.col_idx)
+                notify(f"Review cleared: ({s_cell.row_pos}, {s_cell.col_pos})")
+                _reload_reviews()
+                _render_content.refresh()
 
             # ── Footer ──────────────────────────────────────────
             with ui.element("div").style(
@@ -552,13 +585,18 @@ def show_ascan_viewer(
                 "width:100%;box-sizing:border-box"
             ):
                 async def _save_png(a_uid=c_uid, a_cell=c_cell):
-                    fn = f"ascan_{a_cell.row_pos}_{a_cell.col_pos}.png"
+                    fn = safe_filename(f"ascan_{a_cell.row_pos}_{a_cell.col_pos}") + ".png"
                     await ui.run_javascript(_png_download_js(a_uid, fn))
                     notify(f"Downloading {fn}")
 
                 ui.button(icon="image", on_click=_save_png).props(
                     "flat dense round size=sm color=grey-7"
                 ).tooltip("Save as PNG")
+
+                if c_rev and fa.file_id:
+                    ui.button("Clear review", icon="undo", on_click=_clear_review).props(
+                        "flat no-caps size=sm color=grey-7"
+                    ).tooltip("Remove the Real / Not Real marking for this cell")
 
                 ui.element("div").style("flex:1")
 
@@ -596,11 +634,12 @@ def show_ascan_viewer(
 
 def _header_html(cell, nom_mm, idx, total):
     """Clean header: cell ID, value, counter."""
+    from html import escape
     nav_txt = f'<span style="opacity:.5;margin-left:8px">{idx + 1} / {total}</span>' if total > 0 else ""
     return (
         f'<div style="line-height:1.35">'
         f'<span style="font-size:1.05rem;font-weight:600">'
-        f'Cell ({cell.row_pos}, {cell.col_pos})</span>'
+        f'Cell ({escape(str(cell.row_pos))}, {escape(str(cell.col_pos))})</span>'
         f'{nav_txt}'
         f'<div style="font-size:.8rem;opacity:.55;margin-top:1px">'
         f'Value: {cell.value:.3f} mm \u00B7 Nominal: {nom_mm:.1f} mm</div>'
@@ -610,40 +649,35 @@ def _header_html(cell, nom_mm, idx, total):
 
 # ── Batch export (to local folder) ─────────────────────────────────────────
 
-async def _do_batch_export_to_folder(fa, cells, ascan_cache, reviews, folder):
-    """Batch export all A-scan waveforms as SVG files to a local folder."""
-    import asyncio, os
-    from core.ascan import get_ascan_for_cell
+def export_svgs_to_folder(fa, cells, index, reviews, folder):
+    """Write one SVG per cell's A-scan into ``folder`` (runs in a worker thread).
 
-    idx = ascan_cache.get("idx")
-    if not idx:
-        notify("Index A-scan file first", "warning")
-        return
-
-    total = len(cells)
-    count = 0
-
-    def _write_all():
-        nonlocal count
-        for cell in cells:
-            ascan = get_ascan_for_cell(idx, cell.row_pos, cell.col_pos)
-            if ascan is None:
-                continue
-            tmp_uid = uuid.uuid4().hex[:8]
-            svg = _build_standalone_svg(ascan, cell, fa, reviews, tmp_uid)
-            fn = os.path.join(folder, f"ascan_{cell.row_pos}_{cell.col_pos}.svg")
-            with open(fn, "w", encoding="utf-8") as f:
-                f.write(svg)
-            count += 1
-
-    await asyncio.to_thread(_write_all)
-    notify(f"Exported {count}/{total} A-scans to {folder}")
+    Returns (written, total).
+    """
+    written = 0
+    used = set()
+    for cell in cells:
+        ascan = get_ascan_for_cell(index, cell.row_pos, cell.col_pos)
+        if ascan is None:
+            continue
+        svg = _build_standalone_svg(ascan, cell, fa, reviews)
+        base = safe_filename(f"ascan_{cell.row_pos}_{cell.col_pos}", default="ascan")
+        name, n = base, 1
+        while name in used:  # labels can collide after sanitising
+            n += 1
+            name = f"{base}_{n}"
+        used.add(name)
+        with open(os.path.join(folder, name + ".svg"), "w", encoding="utf-8") as f:
+            f.write(svg)
+        written += 1
+    return written, len(cells)
 
 
-def _build_standalone_svg(ascan, cell, fa, reviews, uid):
-    """Build a standalone SVG with title text for batch export."""
+def _build_standalone_svg(ascan, cell, fa, reviews):
+    """Build a standalone SVG with title text (and saved cursors) for batch export."""
+    from html import escape
     vel = ascan.header.velocity_mps
-    nom_mm = fa.nominal_in * 25.4
+    nom_mm = fa.nominal_mm
     amps = ascan.amplitudes
     times = ascan.time_axis_ns
     n = len(amps)
@@ -658,12 +692,13 @@ def _build_standalone_svg(ascan, cell, fa, reviews, uid):
     mm_max = _ns_to_mm(t_max, vel)
     mm_range = mm_max - mm_min if mm_max > mm_min else 1
 
+    def _x(mm_v):
+        return PAD_L + (mm_v - mm_min) / mm_range * pw
+
     pts = []
     for i in range(n):
-        mm_v = _ns_to_mm(times[i], vel)
-        x = PAD_L + (mm_v - mm_min) / mm_range * pw
         y = PAD_T + ph - (amps[i] / 100.0 * ph)
-        pts.append(f"{x:.1f},{y:.1f}")
+        pts.append(f"{_x(_ns_to_mm(times[i], vel)):.1f},{y:.1f}")
 
     ticks = ""
     for i in range(7):
@@ -677,22 +712,29 @@ def _build_standalone_svg(ascan, cell, fa, reviews, uid):
         ticks += f'<text x="{PAD_L - 8}" y="{y + 4:.1f}" text-anchor="end" fill="#94a3b8" font-size="11">{a}</text>'
 
     title = f'Cell ({cell.row_pos}, {cell.col_pos})  |  Value: {cell.value:.3f} mm  |  Nominal: {nom_mm:.1f} mm'
-    rev_key = (cell.row_idx, cell.col_idx) if reviews else None
-    rev = reviews.get(rev_key) if reviews and rev_key else None
+    cursors = ""
+    rev = (reviews or {}).get((cell.row_idx, cell.col_idx))
     if rev:
         status = "REAL" if rev["is_real"] else "NOT REAL"
         th = rev.get("calc_thickness_mm")
         title += f'  |  {status}'
         if th:
             title += f': {th:.3f} mm'
+        for key, colour in (("front_ns", "#16a34a"), ("back_ns", "#dc2626")):
+            if rev.get(key) is not None:
+                x = min(max(_x(_ns_to_mm(rev[key], vel)), PAD_L), PAD_L + pw)
+                cursors += (f'<line x1="{x:.1f}" y1="{PAD_T}" x2="{x:.1f}" y2="{PAD_T + ph}" '
+                            f'stroke="{colour}" stroke-width="2" stroke-dasharray="6,3"/>')
 
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" '
         f'style="background:#fff;font-family:sans-serif">'
-        f'<text x="{W/2}" y="18" text-anchor="middle" fill="#334155" font-size="13" font-weight="600">{title}</text>'
+        f'<rect width="{W}" height="{H}" fill="#fff"/>'
+        f'<text x="{W/2}" y="18" text-anchor="middle" fill="#334155" font-size="13" font-weight="600">{escape(title)}</text>'
         f'{ticks}'
         f'<rect x="{PAD_L}" y="{PAD_T}" width="{pw}" height="{ph}" fill="none" stroke="#cbd5e1" stroke-width="1"/>'
         f'<polyline points="{" ".join(pts)}" fill="none" stroke="#3b82f6" stroke-width="1.5" stroke-linejoin="round"/>'
+        f'{cursors}'
         f'<text x="{W/2}" y="{H}" text-anchor="middle" fill="#64748b" font-size="12">Depth (mm)</text>'
         f'<text x="12" y="{H/2}" text-anchor="middle" fill="#64748b" font-size="12" '
         f'transform="rotate(-90,12,{H/2})">Amplitude (%)</text>'

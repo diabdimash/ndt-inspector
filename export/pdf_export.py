@@ -18,6 +18,8 @@ from reportlab.platypus import (
     SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, HRFlowable,
 )
 
+from core.cleanliness import THRESHOLD_GOOD, THRESHOLD_WARNING
+
 
 _PRIMARY    = colors.HexColor("#1e3a5f")
 _GOOD       = colors.HexColor("#16a34a")
@@ -81,7 +83,7 @@ def export_to_pdf(
 
     # ── Header ───────────────────────────────────────────────────────────
     title = session_name or "NDT Data Quality Report"
-    elements.append(Paragraph(title, title_s))
+    elements.append(Paragraph(_esc(title), title_s))
     elements.append(Paragraph(
         f"Generated {datetime.now().strftime('%Y-%m-%d  %H:%M')}", date_s))
     elements.append(HRFlowable(width="100%", thickness=1, color=_PRIMARY, spaceAfter=6))
@@ -93,8 +95,9 @@ def export_to_pdf(
     fail = sum(1 for f in files_data if f.get("status") == "fail")
     avg  = sum(f.get("quality_pct", 0) for f in files_data) / n if n else 0
 
+    g, w = f"{THRESHOLD_GOOD:g}", f"{THRESHOLD_WARNING:g}"
     st = Table(
-        [["Files Analysed", "Avg Quality", "Good (≥90%)", "Warning (80–90%)", "Failed (<80%)"],
+        [["Files Analysed", "Avg Quality", f"Good (≥{g}%)", f"Warning ({w}–{g}%)", f"Failed (<{w}%)"],
          [str(n), f"{avg:.1f}%", str(good), str(warn), str(fail)]],
         colWidths=[90, 90, 80, 100, 80],
     )
@@ -126,9 +129,9 @@ def export_to_pdf(
 
     table_data = [[PB(h) for h in headers]]
 
-    def _count_pct_str(count, pct):
+    def _count_pct_str(count, pct, note=""):
         p = f"{pct:.1f}%" if pct is not None else ""
-        return f"{count:,}\n{p}"
+        return f"{count:,}\n{p}{note}"
 
     for i, fd in enumerate(files_data, 1):
         status = fd.get("status", "fail")
@@ -143,7 +146,8 @@ def export_to_pdf(
             P(_count_pct_str(fd.get("valid_cells", 0),            fd.get("quality_pct"))),
             P(_count_pct_str(fd.get("empty_count", 0),            fd.get("empty_pct"))),
             P(_count_pct_str(fd.get("above_threshold_count", 0),  fd.get("above_threshold_pct"))),
-            P(_count_pct_str(fd.get("below_minimum_count", 0),    fd.get("below_minimum_pct"))),
+            P(_count_pct_str(fd.get("below_minimum_count", 0),    fd.get("below_minimum_pct"),
+                             f' +{fd["below_min_real_count"]} real' if fd.get("below_min_real_count") else "")),
             P(_fmt(fd.get("min_value"))),
             P(_fmt(fd.get("max_value"))),
             P(_fmt(fd.get("minimum_mm_used"))),
