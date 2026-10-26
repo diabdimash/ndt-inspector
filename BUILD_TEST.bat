@@ -1,0 +1,35 @@
+@echo off
+title NDT Inspector Test Build
+echo ============================================================
+echo   NDT Inspector TEST BUILD (no protection, verify only)
+echo ============================================================
+echo.
+
+python --version >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: Python not found.
+    pause
+    exit /b 1
+)
+
+if not exist ".venv" (
+    echo Creating clean virtual environment...
+    python -m venv .venv
+)
+
+call .venv\Scripts\activate.bat
+pip install -r requirements.txt pyinstaller --quiet
+
+echo.
+python build.py --skip-compile --name "NDT Inspector"
+
+call deactivate
+
+echo.
+if exist "dist\NDT Inspector\NDT Inspector.exe" (
+    echo   TEST BUILD OK - launching...
+    start "" "dist\NDT Inspector\NDT Inspector.exe"
+) else (
+    echo   BUILD FAILED
+)
+pause

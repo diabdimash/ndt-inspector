@@ -1,0 +1,219 @@
+"""
+NDT Inspector — Build Script
+
+Mirrors nicegui-pack exactly (which is confirmed working),
+then adds Cython compilation for business logic protection.
+
+Usage:
+  python build.py                         # Full protected build
+  python build.py --skip-compile          # No Cython (same as nicegui-pack)
+"""
+
+import argparse
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import nicegui
+
+APP_NAME = "NDT Inspector"
+VERSION = "2.0"
+
+ROOT = Path(__file__).parent
+STAGING_DIR = ROOT / "_staging"
+
+# Only compile business logic — UI files break with Cython
+SOURCE_DIRS_COMPILE = ["core", "export"]
+SOURCE_FILES_COMPILE = ["models.py", "config.py"]
+
+
+def clean():
+    for d in [ROOT / "build", ROOT / "dist", STAGING_DIR]:
+        if d.exists():
+            shutil.rmtree(d)
+    for f in ROOT.glob("*.spec"):
+        f.unlink()
+    print("[clean] Done")
+
+
+def cython_compile(source_dir):
+    """Compile business logic .py -> .pyd in-place within source_dir."""
+    print("[cython] Compiling business logic...")
+
+    # Check compiler
+    import tempfile
+    td = Path(tempfile.mkdtemp())
+    (td / "_t.py").write_text("def f(): return 1\n")
+    (td / "setup.py").write_text(
+        "from setuptools import setup\nfrom Cython.Build import cythonize\n"
+        "setup(ext_modules=cythonize('_t.py', language_level='3'))\n"
+    )
+    r = subprocess.run([sys.executable, "setup.py", "build_ext", "--inplace"],
+                       cwd=str(td), capture_output=True, text=True)
+    shutil.rmtree(td)
+    if r.returncode != 0:
+        print("[cython] ERROR: C compiler not found!")
+        print("  Install Visual Studio Build Tools -> 'Desktop development with C++'")
+        sys.exit(1)
+
+    # Collect files to compile
+    py_files = []
+    for f in SOURCE_FILES_COMPILE:
+        if (source_dir / f).exists():
+            py_files.append(f)
+    for d in SOURCE_DIRS_COMPILE:
+        dp = source_dir / d
+        if dp.exists():
+            for py in dp.glob("*.py"):
+                if py.name != "__init__.py":
+                    py_files.append(str(py.relative_to(source_dir)))
+
+    if not py_files:
+        print("[cython] No files to compile")
+        return
+
+    print(f"  Compiling {len(py_files)} files:")
+    for f in py_files:
+        print(f"    {f}")
+
+    # Write setup.py
+    lines = ["from setuptools import setup", "from Cython.Build import cythonize", "",
+             "setup(ext_modules=cythonize(["]
+    for f in py_files:
+        lines.append(f"    {f!r},")
+    lines += ["], language_level='3'), script_args=['build_ext', '--inplace'])"]
+    (source_dir / "setup.py").write_text("\n".join(lines))
+
+    result = subprocess.run([sys.executable, "setup.py"], cwd=str(source_dir))
+    if result.returncode != 0:
+        print("[cython] ERROR: Compilation failed!")
+        sys.exit(1)
+
+    # Clean: remove .c files, setup.py, build/
+    for f in py_files:
+        c = source_dir / Path(f).with_suffix(".c")
+        if c.exists():
+            c.unlink()
+    (source_dir / "setup.py").unlink(missing_ok=True)
+    bt = source_dir / "build"
+    if bt.exists():
+        shutil.rmtree(bt)
+
+    pyd = len(list(source_dir.rglob("*.pyd"))) + len(list(source_dir.rglob("*.so")))
+    print(f"[cython] Done -- {pyd} native modules")
+
+
+def prepare_staging():
+    """Copy source to staging dir for Cython compilation."""
+    if STAGING_DIR.exists():
+        shutil.rmtree(STAGING_DIR)
+    STAGING_DIR.mkdir()
+
+    # Copy all source files
+    for f in ["main.py", "app.py", "models.py", "ui_common.py", "ui_styles.py", "config.py"]:
+        src = ROOT / f
+        if src.exists():
+            shutil.copy2(src, STAGING_DIR / f)
+
+    for d in ["core", "views", "export", "samples"]:
+        src = ROOT / d
+        if src.exists():
+            shutil.copytree(src, STAGING_DIR / d,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+    return STAGING_DIR
+
+
+def build_exe(source_dir, app_name):
+    """Run PyInstaller exactly like nicegui-pack does."""
+    print("[build] Running PyInstaller (nicegui-pack method)...")
+
+    entry = source_dir / "main.py"
+    sep = os.pathsep
+    nicegui_dir = str(Path(nicegui.__file__).parent)
+
+    # This is exactly what nicegui-pack generates:
+    cmd = ['pyinstaller'] if platform.system() == 'Windows' else ['python', '-m', 'PyInstaller']
+    cmd.extend([
+        "--name", app_name,
+        "--noconfirm",
+        "--onedir",
+        "--add-data", f"{nicegui_dir}{sep}nicegui",
+    ])
+
+    # Add samples
+    samples = source_dir / "samples"
+    if samples.exists():
+        cmd.extend(["--add-data", f"{samples}{sep}samples"])
+
+    # Icon
+    icon = ROOT / "icon.ico"
+    if icon.exists():
+        cmd.extend(["--icon", str(icon)])
+
+    # Entry point last (like nicegui-pack does)
+    cmd.append(str(entry))
+
+    print(f"  Command: {' '.join(cmd)}")
+    result = subprocess.run(cmd, cwd=str(source_dir))
+    if result.returncode != 0:
+        print("[build] ERROR: PyInstaller failed!")
+        sys.exit(1)
+
+    # PyInstaller outputs to source_dir/dist/ -- move to ROOT/dist/ if needed
+    local_dist = source_dir / "dist" / app_name
+    root_dist = ROOT / "dist" / app_name
+    if local_dist.exists() and source_dir != ROOT:
+        if root_dist.exists():
+            shutil.rmtree(root_dist)
+        (ROOT / "dist").mkdir(exist_ok=True)
+        shutil.move(str(local_dist), str(root_dist))
+        # Clean staging build artifacts
+        for d in [source_dir / "dist", source_dir / "build"]:
+            if d.exists():
+                shutil.rmtree(d)
+        for f in source_dir.glob("*.spec"):
+            f.unlink()
+        return root_dist
+
+    return local_dist if local_dist.exists() else ROOT / "dist" / app_name
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Build NDT Inspector")
+    parser.add_argument("--skip-compile", action="store_true")
+    parser.add_argument("--name", default=APP_NAME)
+    parser.add_argument("--no-clean", action="store_true")
+    args = parser.parse_args()
+
+    print(f"{'=' * 60}")
+    print(f"  NDT Inspector Build v{VERSION}")
+    print(f"  Protection: {'NONE' if args.skip_compile else 'Cython (core + export)'}")
+    print(f"{'=' * 60}\n")
+
+    if not args.no_clean:
+        clean()
+
+    if args.skip_compile:
+        # Same as nicegui-pack -- build directly from source
+        app_dir = build_exe(ROOT, args.name)
+    else:
+        # Stage -> compile -> build
+        staging = prepare_staging()
+        cython_compile(staging)
+        app_dir = build_exe(staging, args.name)
+        if STAGING_DIR.exists():
+            shutil.rmtree(STAGING_DIR)
+
+    total_mb = sum(f.stat().st_size for f in app_dir.rglob("*") if f.is_file()) / 1024 / 1024
+    print(f"\n{'=' * 60}")
+    print(f"  BUILD COMPLETE -- {total_mb:.1f} MB")
+    print(f"  {app_dir}")
+    print(f"{'=' * 60}")
+
+
+if __name__ == "__main__":
+    main()

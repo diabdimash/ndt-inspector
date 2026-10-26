@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+build/
+dist/
+_staging/
+*.spec
+*.c
+*.pyd
+config.json
+.pytest_cache/
