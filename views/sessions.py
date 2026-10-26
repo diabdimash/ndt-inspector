@@ -2,18 +2,22 @@
 
 import html
 from datetime import datetime
+
 from nicegui import ui
 
-from ui_common import new_dialog, notify, gap
 from core.presets import get_manufacturers
 from core.storage import (
-    list_sessions, create_session, rename_session,
-    delete_session, get_data_dir,
+    create_session,
+    delete_session,
+    get_data_dir,
+    list_sessions,
+    rename_session,
 )
+from ui_common import gap, new_dialog, notify
+from views.dialogs import show_presets_dialog
 
 
 def sessions_view(state, body_refresh):
-    from views.dialogs import show_presets_dialog  # lazy to avoid circular
 
     all_sessions = list_sessions()
 

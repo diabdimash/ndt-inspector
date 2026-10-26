@@ -10,17 +10,18 @@ import os
 import secrets
 import sys
 import webbrowser
+
 from nicegui import ui
 
-from ui_styles import CUSTOM_CSS
-from ui_common import VERSION  # re-exported for main.py
-from models import PageState
 from core.storage import list_sessions, migrate_json_sessions
-from views.sessions import sessions_view
-from views.inspector import inspector_view
-from views.updates import update_banner, check_now
+from models import PageState
+from ui_styles import CUSTOM_CSS
+from version import __version__ as VERSION
 from views import lifecycle
+from views.inspector import inspector_view
 from views.lifecycle import quit_button
+from views.sessions import sessions_view
+from views.updates import check_now, update_banner
 
 log = logging.getLogger(__name__)
 

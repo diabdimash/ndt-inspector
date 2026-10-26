@@ -4,20 +4,22 @@ import asyncio
 import logging
 import threading
 import time
+from typing import Any
 
 from nicegui import app, background_tasks, ui
 
-from ui_common import new_dialog, notify, VERSION
 from core import update_config, updater
+from ui_common import new_dialog, notify
+from version import __version__ as VERSION
 
 log = logging.getLogger(__name__)
 
 # One check per app process (shared by every browser tab), refreshed every
 # CHECK_INTERVAL_HOURS; a failed check is retried after ERROR_RETRY_SECONDS.
 ERROR_RETRY_SECONDS = 600
-_cache = {"at": 0.0, "info": None, "error": None}
+_cache: dict[str, Any] = {"at": 0.0, "info": None, "error": None}
 _lock = asyncio.Lock()
-_dismissed = set()   # versions the user chose "Later" for, this run only
+_dismissed: set[str] = set()   # versions the user chose "Later" for, this run only
 
 
 async def get_update(force: bool = False):

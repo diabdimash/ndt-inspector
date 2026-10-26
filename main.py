@@ -8,8 +8,8 @@ Self-test:         NDT Inspector.exe --selftest [--selftest-out FILE]  (used by 
 """
 
 import logging
-import sys
 import os
+import sys
 from multiprocessing import freeze_support
 
 # When packaged by PyInstaller, set correct base path
@@ -28,10 +28,10 @@ def selftest() -> int:
     """Exercise every bundled dependency without starting the UI."""
     import tempfile
     from pathlib import Path
-    from core import parse_file, calculate_cleanliness
-    from core import ascan, presets, storage  # noqa: F401  (import check)
-    from models import FileAnalysis
+
+    from core import ascan, calculate_cleanliness, parse_file, presets, storage  # noqa: F401  (import check)
     from export import export_to_excel, export_to_pdf
+    from models import FileAnalysis
 
     base = Path(getattr(sys, "_MEIPASS", BASE_DIR))
     gf = parse_file(str(base / "samples" / "sample_BR_issues.csv"))
@@ -50,8 +50,10 @@ def selftest() -> int:
 
     # Update signatures: proves cryptography is bundled and working
     import base64
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
     from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
     from core import updater
     key = Ed25519PrivateKey.generate()
     priv = base64.b64encode(key.private_bytes(
@@ -93,8 +95,8 @@ def _show_error(message: str):
     try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, message, "NDT Inspector", 0x10)
-    except Exception:
-        pass
+    except (OSError, AttributeError, ImportError):
+        logging.warning("Could not show the error message box")
 
 
 if __name__ == "__main__":
@@ -135,7 +137,7 @@ if __name__ == "__main__":
             sys.exit(1)
         sys.exit(0)
 
-    from app import run, VERSION
+    from app import VERSION, run
 
     if not frozen:
         print("=" * 60)

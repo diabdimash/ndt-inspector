@@ -26,7 +26,6 @@ import time
 import urllib.request
 import webbrowser
 from pathlib import Path
-from typing import Optional
 
 from nicegui import app, background_tasks, ui
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse
@@ -60,7 +59,7 @@ def acquire_single_instance() -> bool:
     if os.name != "nt":
         return True
     import ctypes
-    digest = hashlib.sha1(str(get_data_dir()).lower().encode()).hexdigest()[:16]
+    digest = hashlib.sha256(str(get_data_dir()).lower().encode()).hexdigest()[:16]
     name = "Local\\NDTInspector-" + digest
     kernel32 = ctypes.windll.kernel32
     kernel32.CreateMutexW.restype = ctypes.c_void_p
@@ -75,7 +74,7 @@ def acquire_single_instance() -> bool:
     return True
 
 
-def running_instance_url(wait_seconds: float = 0) -> Optional[str]:
+def running_instance_url(wait_seconds: float = 0) -> str | None:
     """Browser URL (with access key) of the copy already running for this
     user, if it answers with the identity recorded in its instance file."""
     deadline = time.monotonic() + wait_seconds
@@ -83,13 +82,13 @@ def running_instance_url(wait_seconds: float = 0) -> Optional[str]:
         try:
             info = json.loads(_instance_file().read_text(encoding="utf-8"))
             base = f"http://127.0.0.1:{int(info['port'])}"
-            with urllib.request.urlopen(base + PING_PATH, timeout=1.5) as r:
+            with urllib.request.urlopen(base + PING_PATH, timeout=1.5) as r:  # noqa: S310 - fixed http URL
                 answer = r.read().decode("utf-8", "replace").strip()
             if answer == f"{PING_TEXT}:{info['instance']}":
                 key = info.get("key") or ""
                 return f"{base}/" + (f"?key={key}" if key else "")
-        except Exception:
-            pass
+        except (OSError, ValueError, KeyError) as e:
+            log.debug("No running copy found: %s", e)
         if time.monotonic() >= deadline:
             return None
         time.sleep(0.5)
@@ -102,8 +101,8 @@ def _hostname(host: str) -> str:
     return host.rsplit(":", 1)[0]
 
 
-def check_request(host: str, path: str, cookie_key: Optional[str],
-                  query_key: Optional[str], key: Optional[str]) -> str:
+def check_request(host: str, path: str, cookie_key: str | None,
+                  query_key: str | None, key: str | None) -> str:
     """Decide a request: 'allow', 'login' (valid key in the URL: set the
     cookie), 'forbidden_host' or 'forbidden'. ``key`` None disables the key
     check (development); the Host check always applies."""
@@ -141,7 +140,7 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
             return await call_next(request)
         if decision == "login":   # drop the key from the address bar
             resp = RedirectResponse(request.url.path, status_code=303)
-            resp.set_cookie(COOKIE, key, httponly=True, samesite="strict")
+            resp.set_cookie(COOKIE, key or "", httponly=True, samesite="strict")
             return resp
         if decision == "forbidden_host":
             return PlainTextResponse("Forbidden", status_code=403)
@@ -201,8 +200,8 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
             f = _instance_file()
             if json.loads(f.read_text(encoding="utf-8")).get("pid") == os.getpid():
                 f.unlink()
-        except Exception:
-            pass
+        except (OSError, ValueError) as e:
+            log.debug("Instance file not removed: %s", e)
         log.info("NDT Inspector stopped")
 
     app.on_startup(_startup)

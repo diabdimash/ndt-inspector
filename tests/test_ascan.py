@@ -1,10 +1,13 @@
-import math
 
 import pytest
 
 from core.ascan import (
-    AScanData, AScanHeader, index_ascan_file, get_index, get_ascan_for_cell,
+    AScanData,
+    AScanHeader,
     find_nearest_position,
+    get_ascan_for_cell,
+    get_index,
+    index_ascan_file,
 )
 
 

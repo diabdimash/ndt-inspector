@@ -5,9 +5,9 @@ from .grid_parser import GridFile, parse_file, parse_file_bytes
 
 __all__ = [
     "CleanlinessStats",
+    "GridFile",
     "calculate_cleanliness",
     "calculate_stats_fast",
-    "GridFile",
     "parse_file",
     "parse_file_bytes",
 ]

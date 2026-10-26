@@ -16,20 +16,25 @@ import logging
 import math
 import os
 import uuid
+
 from nicegui import ui
 
+from core.ascan import (
+    AScanData,
+    AScanLookupError,
+    find_ascan_for_cell,
+    get_ascan_for_cell,
+    ns_to_depth_mm,
+)
+from core.storage import delete_cell_review, get_cell_reviews, upsert_cell_review
 from ui_common import new_dialog, notify, safe_filename
-from core.ascan import AScanData, AScanLookupError, find_ascan_for_cell, get_ascan_for_cell
-from core.storage import upsert_cell_review, delete_cell_review, get_cell_reviews
 
 log = logging.getLogger(__name__)
 
 
 # ── SVG builder ─────────────────────────────────────────────────────────────
 
-def _ns_to_mm(ns: float, velocity: float) -> float:
-    """Convert time (ns) to depth (mm) via pulse-echo."""
-    return ns * velocity / 2e6
+_ns_to_mm = ns_to_depth_mm
 
 
 def _initial_cursors_ns(ascan: AScanData, front_ns=None, back_ns=None):
@@ -528,12 +533,16 @@ def show_ascan_viewer(
                 else:
                     ui.element("div").style("width:40px;flex-shrink:0")
 
+            warnings = []
             if c_ascan is not None and not c_ascan.header.velocity_from_file:
+                warnings.append(
+                    f"Velocity not found in the A-scan file, using the default "
+                    f"{c_ascan.header.velocity_mps:g} m/s. Thickness readings may be off.")
+            if c_ascan is not None and c_ascan.header.timing_mismatch:
+                warnings.append(c_ascan.header.timing_mismatch + ". Thickness readings may be off.")
+            for w in warnings:
                 with ui.element("div").style("padding:0 22px 6px 22px"):
-                    ui.label(
-                        f"Velocity not found in the A-scan file, using the default "
-                        f"{c_ascan.header.velocity_mps:g} m/s. Thickness readings may be off."
-                    ).style("font-size:.8rem;color:#92400e")
+                    ui.label(w).style("font-size:.8rem;color:#92400e")
 
             # Previous review — small badge
             if c_rev:

@@ -1,20 +1,26 @@
 """Data models and state management for NDT Inspector."""
 
-from typing import List, Dict, Optional, Any
 from dataclasses import dataclass, replace
+from typing import Any
 
-from core import CleanlinessStats, calculate_cleanliness, calculate_stats_fast, GridFile
+from core import CleanlinessStats, GridFile, calculate_cleanliness, calculate_stats_fast
 from core.cleanliness import MM_PER_INCH
 from core.presets import (
-    load_presets, get_manufacturers, PIPE_TYPE_CODES,
+    PIPE_TYPE_CODES,
+    get_manufacturers,
+    load_presets,
 )
 from core.storage import (
-    get_session, load_session_meta, load_file_grid,
-    update_file_stats, get_confirmed_real, get_cell_reviews,
+    get_cell_reviews,
+    get_confirmed_real,
+    get_session,
+    load_file_grid,
+    load_session_meta,
+    update_file_stats,
 )
 
 
-def stats_to_dict(s: CleanlinessStats) -> Dict:
+def stats_to_dict(s: CleanlinessStats) -> dict:
     """Convert CleanlinessStats to dict for DB storage."""
     return {
         "quality_pct": s.quality_pct, "total_cells": s.total_cells,
@@ -29,7 +35,7 @@ def stats_to_dict(s: CleanlinessStats) -> Dict:
     }
 
 
-def stats_from_db(d: Dict) -> CleanlinessStats:
+def stats_from_db(d: dict) -> CleanlinessStats:
     """Build a lightweight CleanlinessStats from DB row (no CellLocation lists)."""
     nominal_mm = (d.get("nominal_in") or 0) * MM_PER_INCH
     minimum_mm = d.get("minimum_mm") or 0
@@ -64,7 +70,7 @@ _REVIEW_LABELS = {True: "Real", False: "Not real"}
 @dataclass
 class FileAnalysis:
     filename: str
-    grid_file: Optional[GridFile]
+    grid_file: GridFile | None
     manufacturer: str
     pipe_type: str
     joint_type: str
@@ -72,9 +78,9 @@ class FileAnalysis:
     minimum_mm: float = 0.0
     ascan_path: str = ""
     file_sha256: str = ""        # fingerprint of the uploaded file
-    stats: Optional[CleanlinessStats] = None
+    stats: CleanlinessStats | None = None
     selected: bool = False
-    file_id: Optional[int] = None
+    file_id: int | None = None
 
     @property
     def nominal_mm(self) -> float:
@@ -83,25 +89,23 @@ class FileAnalysis:
     def confirmed_real(self) -> set:
         return get_confirmed_real(self.file_id) if self.file_id else set()
 
-    def compute_stats(self, detailed: bool = False) -> Optional[CleanlinessStats]:
+    def compute_stats(self, detailed: bool = False) -> CleanlinessStats | None:
         """Stats from the grid, honouring Real/Not-real reviews (not stored).
 
         detailed=True also builds the cell-level lists used by the detail
         dialog and cell exports.
         """
-        if not self.ensure_grid():
+        if not self.ensure_grid() or self.grid_file is None:
             return None
+        gf = self.grid_file
         min_mm = self.minimum_mm if self.minimum_mm > 0 else None
         real = self.confirmed_real()
         if detailed:
             return calculate_cleanliness(
-                self.grid_file.grid_data, self.nominal_mm, min_mm,
-                self.grid_file.row_labels, self.grid_file.col_labels,
+                gf.grid_data, self.nominal_mm, min_mm, gf.row_labels, gf.col_labels,
                 confirmed_real=real,
             )
-        return calculate_stats_fast(
-            self.grid_file.grid_data, self.nominal_mm, min_mm, confirmed_real=real,
-        )
+        return calculate_stats_fast(gf.grid_data, self.nominal_mm, min_mm, confirmed_real=real)
 
     def recalculate(self, detailed: bool = False):
         stats = self.compute_stats(detailed=detailed)
@@ -141,14 +145,14 @@ class FileAnalysis:
         )
         return True
 
-    def to_export_dict(self, include_cells: bool = False, cell_filter: Optional[str] = None,
-                       stats: Optional[CleanlinessStats] = None) -> Dict[str, Any]:
+    def to_export_dict(self, include_cells: bool = False, cell_filter: str | None = None,
+                       stats: CleanlinessStats | None = None) -> dict[str, Any]:
         """Report row. ``stats`` overrides self.stats (exports pass their own
         snapshot so a concurrent edit cannot swap the stats mid-export)."""
         s = stats if stats is not None else self.stats
         gf = self.grid_file
         grid_size = gf.size_str if gf else "0×0"
-        d = {
+        d: dict[str, Any] = {
             "filename": self.filename, "grid_size": grid_size,
             "file_sha256": self.file_sha256,
             "pipe_type": PIPE_TYPE_CODES.get(self.pipe_type, self.pipe_type),
@@ -201,8 +205,8 @@ class FileAnalysis:
 
 class PageState:
     def __init__(self):
-        self.files: List[FileAnalysis] = []
-        self.presets: Dict = load_presets()
+        self.files: list[FileAnalysis] = []
+        self.presets: dict = load_presets()
         self.manufacturer: str = get_manufacturers(self.presets)[0] if self.presets else "MR-6"
         self.sort_col: str = "filename"
         self.sort_asc: bool = True
@@ -245,7 +249,7 @@ class PageState:
             ))
         return True
 
-    def sorted_files(self) -> List[FileAnalysis]:
+    def sorted_files(self) -> list[FileAnalysis]:
         rev = not self.sort_asc
         def key(fa):
             s = fa.stats

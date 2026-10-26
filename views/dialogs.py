@@ -2,23 +2,31 @@
 
 import asyncio
 import hashlib
-import sqlite3
 import html
 import logging
+import sqlite3
 
-from nicegui import ui, events
+from nicegui import events, ui
 
-from ui_common import new_dialog, notify, qcolor, gap, sep, pick_file, pick_folder, clean_path
-from models import FileAnalysis, stats_to_dict
 from core import calculate_stats_fast, parse_file_bytes
-from core.cleanliness import MM_PER_INCH
+from core.ascan import AScanLookupError, find_ascan_for_cell, get_index
+from core.cleanliness import INFINITE_VALUE_MM, MM_PER_INCH
 from core.presets import (
-    save_presets, get_nominal, get_pipe_types,
-    get_joint_types, detect_pipe_type,
-    detect_joint_type, add_manufacturer, delete_manufacturer,
-    PIPE_TYPE_CODES, BUILT_IN_MANUFACTURERS,
+    BUILT_IN_MANUFACTURERS,
+    PIPE_TYPE_CODES,
+    add_manufacturer,
+    delete_manufacturer,
+    detect_joint_type,
+    detect_pipe_type,
+    get_joint_types,
+    get_nominal,
+    get_pipe_types,
+    save_presets,
 )
-from core.storage import add_file, update_file, get_cell_reviews, update_ascan_path, manufacturer_usage
+from core.storage import add_file, get_cell_reviews, manufacturer_usage, update_ascan_path, update_file
+from models import FileAnalysis, stats_to_dict
+from ui_common import clean_path, gap, new_dialog, notify, pick_file, pick_folder, qcolor, sep
+from views.ascan_viewer import export_svgs_to_folder, show_ascan_viewer
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +36,7 @@ log = logging.getLogger(__name__)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def show_upload_dialog(state, body_refresh):
-    upload_log = []
+    upload_log: list[list[str]] = []
 
     with new_dialog(state.dialog_host, persistent=True) as dlg, ui.card().style(
         "width:700px;max-width:95vw;padding:25px"
@@ -176,7 +184,7 @@ def show_upload_dialog(state, body_refresh):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 _PAGE_SIZE = 50
-_INFINITE_THRESHOLD = 1000  # values >= this treated as sensor error / infinite
+_INFINITE_THRESHOLD = INFINITE_VALUE_MM  # sensor "no echo" readings, shown separately
 
 
 def _pct(part, total):
@@ -522,7 +530,7 @@ def _tab_problems(s):
             ui.label("No problem cells found").style("color:var(--c-muted);margin-top:5px;font-size:1.03rem")
         return
 
-    groups = {}
+    groups: dict[str, list] = {}
     for pc in s.problem_cells:
         if pc.issue == "above":
             k = "infinite" if pc.value >= _INFINITE_THRESHOLD else "above"
@@ -551,7 +559,7 @@ def _tab_problems(s):
                 ui.label(f"{cnt:,}").style(f"font-size:1rem;font-weight:700;color:{clr}")
                 ui.label(f"{lbl} ({pct})").style("font-size:.85rem;color:var(--c-muted)")
 
-    for k, (lbl, clr, ico) in issue_meta.items():
+    for k, (lbl, _clr, ico) in issue_meta.items():
         cells = groups.get(k, [])
         if not cells: continue
         with ui.expansion(
@@ -590,7 +598,7 @@ def _tab_breakdown(fa, s):
     ]
 
     with ui.element("div").style("display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"):
-        for lbl, cnt, _, thresh, clr in levels:
+        for lbl, cnt, _, _thresh, clr in levels:
             pct = _pct(cnt, s.valid_cells)
             with ui.element("div").style(
                 "display:flex;align-items:center;gap:6px;padding:4px 12px;"
@@ -599,7 +607,7 @@ def _tab_breakdown(fa, s):
                 ui.label(f"{cnt:,}").style(f"font-size:1.03rem;font-weight:700;color:{clr}")
                 ui.label(f"{lbl} ({pct} of valid)").style("font-size:.88rem;color:var(--c-muted)")
 
-    for lbl, cnt, cells, thresh, clr in levels:
+    for lbl, _cnt, cells, thresh, _clr in levels:
         if not cells: continue
         with ui.expansion(
             f"{lbl}: {len(cells):,} cells (< {thresh:.2f} mm)", icon="analytics",
@@ -769,7 +777,6 @@ def _tab_below_min(fa, s, detail, viewer_host, on_review_change):
                 folder = await pick_folder("Select folder for A-scan SVGs")
                 if not folder:
                     return
-                from views.ascan_viewer import export_svgs_to_folder
                 export_btn.props("loading")
                 try:
                     idx = await _load_index(fa.ascan_path)
@@ -794,7 +801,6 @@ def _tab_below_min(fa, s, detail, viewer_host, on_review_change):
 
 async def _load_index(path):
     """Index (or fetch the cached index of) an A-scan file, notifying on failure."""
-    from core.ascan import get_index
     try:
         idx = await asyncio.to_thread(get_index, path)
     except Exception as e:
@@ -811,8 +817,6 @@ async def _load_index(path):
 
 def _paginated_table_with_ascan(cells, fa, detail, nom_mm, viewer_host, on_review_change):
     """Paginated table for below-min cells with A-scan review integration."""
-    from views.ascan_viewer import show_ascan_viewer
-    from core.ascan import AScanLookupError, find_ascan_for_cell
 
     reviews = detail["reviews"]
     total = len(cells)

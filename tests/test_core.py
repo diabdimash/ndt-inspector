@@ -1,12 +1,11 @@
 import threading
 
 import pytest
-
 from conftest import SAMPLES
-from core import parse_file, parse_file_bytes, calculate_cleanliness, calculate_stats_fast
-from core.cleanliness import status_for
-from core.presets import detect_pipe_type, detect_joint_type, load_presets, save_presets
 
+from core import calculate_cleanliness, calculate_stats_fast, parse_file, parse_file_bytes
+from core.cleanliness import status_for
+from core.presets import detect_joint_type, detect_pipe_type, load_presets, save_presets
 
 # ── Pipe / joint detection ───────────────────────────────────────────────────
 
@@ -95,7 +94,7 @@ def test_fast_and_full_agree():
 
 
 def test_percentages_derive_from_counts():
-    grid, rl, cl = _br_grid()
+    grid, _, _ = _br_grid()
     s = calculate_stats_fast(grid, 12.7, 12.65)
     assert s.empty_or_zero_pct == round(s.empty_or_zero / s.total_cells * 100, 2)
     assert s.below_minimum_pct == round(22 / 150 * 100, 2)
@@ -122,7 +121,7 @@ def test_confirmed_real_cells_count_as_valid():
 
 
 def test_reviews_of_cells_above_threshold_are_ignored():
-    grid, rl, cl = _br_grid()
+    grid, _, _ = _br_grid()
     s = calculate_stats_fast(grid, 12.7, 12.65, confirmed_real={(0, 0)})  # 12.66 ≥ min
     assert s.below_min_real == 0
 
@@ -179,7 +178,7 @@ def test_storage_usable_from_worker_threads():
         try:
             st.rename_session(sid, "renamed in thread")
             st.list_sessions()
-        except Exception as e:  # pragma: no cover - failure path
+        except Exception as e:  # noqa: BLE001  # pragma: no cover - failure path
             errors.append(e)
 
     t = threading.Thread(target=work)

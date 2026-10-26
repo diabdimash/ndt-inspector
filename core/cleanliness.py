@@ -10,9 +10,9 @@ valid data and are reported separately as ``below_min_real``.
 """
 
 import math
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
-from typing import AbstractSet, List, Optional, Any, Tuple
-
+from typing import Any
 
 # -- Thresholds ---------------------------------------------------------------
 
@@ -20,8 +20,9 @@ MM_PER_INCH = 25.4
 UPPER_THRESHOLD_MULTIPLIER = 1.2   # Values above 120% of nominal → filtered
 THRESHOLD_GOOD = 90.0              # ≥ 90 % → GOOD
 THRESHOLD_WARNING = 80.0           # ≥ 80 % → WARNING, else FAIL
+INFINITE_VALUE_MM = 1000.0         # readings ≥ this are instrument "no echo" values
 
-CellKey = Tuple[int, int]          # (row_idx, col_idx)
+CellKey = tuple[int, int]          # (row_idx, col_idx)
 
 
 def status_for(quality_pct: float) -> str:
@@ -79,24 +80,24 @@ class CleanlinessStats:
     quality_pct: float = 0.0
 
     # Reference values
-    nominal_mm: Optional[float] = None
-    minimum_mm: Optional[float] = None
+    nominal_mm: float | None = None
+    minimum_mm: float | None = None
 
     has_nominal: bool = False
     has_minimum: bool = False
 
     # Value statistics (valid cells only)
-    min_value: Optional[float] = None
-    max_value: Optional[float] = None
-    mean_value: Optional[float] = None
+    min_value: float | None = None
+    max_value: float | None = None
+    mean_value: float | None = None
 
     # Cell-level detail lists (only filled by calculate_cleanliness)
     detailed: bool = False
-    problem_cells: List[CellLocation] = field(default_factory=list)
-    below_min_cells: List[CellLocation] = field(default_factory=list)  # all below min, reviewed or not
-    cells_below_80: List[CellLocation] = field(default_factory=list)
-    cells_below_60: List[CellLocation] = field(default_factory=list)
-    cells_below_40: List[CellLocation] = field(default_factory=list)
+    problem_cells: list[CellLocation] = field(default_factory=list)
+    below_min_cells: list[CellLocation] = field(default_factory=list)  # all below min, reviewed or not
+    cells_below_80: list[CellLocation] = field(default_factory=list)
+    cells_below_60: list[CellLocation] = field(default_factory=list)
+    cells_below_40: list[CellLocation] = field(default_factory=list)
 
     # Percentages are derived from the counts so they can never go stale
     # (e.g. for stats rebuilt from the database).
@@ -121,7 +122,7 @@ class CleanlinessStats:
         return _pct_of(self.below_min_real, self.total_cells)
 
     @property
-    def upper_threshold_mm(self) -> Optional[float]:
+    def upper_threshold_mm(self) -> float | None:
         if self.nominal_mm and self.nominal_mm > 0:
             return round(self.nominal_mm * UPPER_THRESHOLD_MULTIPLIER, 3)
         return None
@@ -137,7 +138,7 @@ class CleanlinessStats:
 
 # -- Helpers ------------------------------------------------------------------
 
-def _to_float(value: Any) -> Optional[float]:
+def _to_float(value: Any) -> float | None:
     if value is None:
         return None
     if isinstance(value, (int, float)):
@@ -156,7 +157,7 @@ def _to_float(value: Any) -> Optional[float]:
     return None
 
 
-def _grid_dims(grid_data: List[List[Any]]) -> Tuple[int, int, int]:
+def _grid_dims(grid_data: list[list[Any]]) -> tuple[int, int, int]:
     total_rows = len(grid_data)
     total_cols = max(len(row) for row in grid_data)
     total_cells = sum(len(row) for row in grid_data)
@@ -166,10 +167,10 @@ def _grid_dims(grid_data: List[List[Any]]) -> Tuple[int, int, int]:
 # -- Fast stats-only calculation (no CellLocation objects) --------------------
 
 def calculate_stats_fast(
-    grid_data: List[List[Any]],
-    nominal_mm: Optional[float] = None,
-    minimum_mm: Optional[float] = None,
-    confirmed_real: Optional[AbstractSet[CellKey]] = None,
+    grid_data: list[list[Any]],
+    nominal_mm: float | None = None,
+    minimum_mm: float | None = None,
+    confirmed_real: AbstractSet[CellKey] | None = None,
 ) -> CleanlinessStats:
     """
     Fast path: compute scalar statistics only (no cell-level detail lists).
@@ -188,10 +189,12 @@ def calculate_stats_fast(
     confirmed_real = confirmed_real or frozenset()
     has_nominal = nominal_mm is not None and nominal_mm > 0
     has_minimum = minimum_mm is not None and minimum_mm > 0
-    upper_threshold = nominal_mm * UPPER_THRESHOLD_MULTIPLIER if has_nominal else None
-    threshold_80 = nominal_mm * 0.8 if has_nominal else None
-    threshold_60 = nominal_mm * 0.6 if has_nominal else None
-    threshold_40 = nominal_mm * 0.4 if has_nominal else None
+    nom = float(nominal_mm) if has_nominal and nominal_mm else 0.0
+    min_mm = float(minimum_mm) if has_minimum and minimum_mm else 0.0
+    upper_threshold = nom * UPPER_THRESHOLD_MULTIPLIER if has_nominal else math.inf
+    threshold_80 = nom * 0.8
+    threshold_60 = nom * 0.6
+    threshold_40 = nom * 0.4
 
     empty_or_zero = 0
     negative_values = 0
@@ -243,7 +246,7 @@ def calculate_stats_fast(
             if has_nominal and fval > upper_threshold:
                 above_threshold += 1
                 continue
-            if has_minimum and fval < minimum_mm:
+            if has_minimum and fval < min_mm:
                 if (row_idx, col_idx) not in confirmed_real:
                     below_minimum += 1
                     continue
@@ -289,12 +292,12 @@ def calculate_stats_fast(
 # -- Main calculation ---------------------------------------------------------
 
 def calculate_cleanliness(
-    grid_data: List[List[Any]],
-    nominal_mm: Optional[float] = None,
-    minimum_mm: Optional[float] = None,
-    row_labels: Optional[List[str]] = None,
-    col_labels: Optional[List[str]] = None,
-    confirmed_real: Optional[AbstractSet[CellKey]] = None,
+    grid_data: list[list[Any]],
+    nominal_mm: float | None = None,
+    minimum_mm: float | None = None,
+    row_labels: list[str] | None = None,
+    col_labels: list[str] | None = None,
+    confirmed_real: AbstractSet[CellKey] | None = None,
 ) -> CleanlinessStats:
     """
     Analyse a measurement grid and return full quality statistics.
@@ -328,10 +331,12 @@ def calculate_cleanliness(
     confirmed_real = confirmed_real or frozenset()
     has_nominal = nominal_mm is not None and nominal_mm > 0
     has_minimum = minimum_mm is not None and minimum_mm > 0
-    upper_threshold = nominal_mm * UPPER_THRESHOLD_MULTIPLIER if has_nominal else None
-    threshold_80 = nominal_mm * 0.8 if has_nominal else None
-    threshold_60 = nominal_mm * 0.6 if has_nominal else None
-    threshold_40 = nominal_mm * 0.4 if has_nominal else None
+    nom = float(nominal_mm) if has_nominal and nominal_mm else 0.0
+    min_mm = float(minimum_mm) if has_minimum and minimum_mm else 0.0
+    upper_threshold = nom * UPPER_THRESHOLD_MULTIPLIER if has_nominal else math.inf
+    threshold_80 = nom * 0.8
+    threshold_60 = nom * 0.6
+    threshold_40 = nom * 0.4
 
     # Accumulators
     empty_or_zero = 0
@@ -343,12 +348,12 @@ def calculate_cleanliness(
     below_60 = 0
     below_40 = 0
 
-    valid_values: List[float] = []
-    problem_cells: List[CellLocation] = []
-    below_min_cells: List[CellLocation] = []
-    cells_below_80: List[CellLocation] = []
-    cells_below_60: List[CellLocation] = []
-    cells_below_40: List[CellLocation] = []
+    valid_values: list[float] = []
+    problem_cells: list[CellLocation] = []
+    below_min_cells: list[CellLocation] = []
+    cells_below_80: list[CellLocation] = []
+    cells_below_60: list[CellLocation] = []
+    cells_below_40: list[CellLocation] = []
 
     for row_idx, row in enumerate(grid_data):
         rpos = str(row_labels[row_idx]) if row_idx < len(row_labels) else str(row_idx)
@@ -356,7 +361,7 @@ def calculate_cleanliness(
         for col_idx, cell in enumerate(row):
             fval = _to_float(cell)
 
-            def _cell(val, issue):
+            def _cell(val, issue, row_idx=row_idx, col_idx=col_idx, rpos=rpos):
                 cpos = col_labels[col_idx] if col_idx < len(col_labels) else col_idx
                 return CellLocation(
                     row_idx=row_idx, col_idx=col_idx,
@@ -382,7 +387,7 @@ def calculate_cleanliness(
                 problem_cells.append(_cell(fval, "above"))
                 continue
 
-            if has_minimum and fval < minimum_mm:
+            if has_minimum and fval < min_mm:
                 loc = _cell(fval, "below_min")
                 below_min_cells.append(loc)
                 if (row_idx, col_idx) not in confirmed_real:

@@ -5,22 +5,26 @@ Main table mirrors the session page UI exactly.
 Clean landscape A4 layout using ReportLab.
 """
 
-from pathlib import Path
 from datetime import datetime
-from typing import List, Dict, Any
+from pathlib import Path
+from typing import Any
 
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.units import mm
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
 from reportlab.platypus import (
-    SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, HRFlowable,
+    HRFlowable,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
 )
 
 from core.cleanliness import THRESHOLD_GOOD, THRESHOLD_WARNING
 from export.report_info import method_note, provenance
-
 
 _PRIMARY    = colors.HexColor("#1e3a5f")
 _GOOD       = colors.HexColor("#16a34a")
@@ -45,7 +49,7 @@ def _fmt(val, suffix="", d=1):
 
 
 def export_to_pdf(
-    files_data: List[Dict[str, Any]],
+    files_data: list[dict[str, Any]],
     output_path: Path,
     session_name: str = "",
     generated_by: str = "",

@@ -2,13 +2,10 @@
 
 import logging
 import re
-from typing import Optional
 
 from nicegui import ui
 
 from core.cleanliness import status_for
-
-from version import __version__ as VERSION
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +60,7 @@ def safe_filename(name: str, default: str = "file", max_len: int = 80) -> str:
     return s[:max_len] or default
 
 
-def _tk_dialog(kind: str, title: str) -> Optional[str]:
+def _tk_dialog(kind: str, title: str) -> str | None:
     """Native open-file / choose-folder dialog. Returns None if it could not be shown.
 
     Runs in a worker thread (asyncio.to_thread); the Tk root is created and

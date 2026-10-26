@@ -5,13 +5,13 @@ Main table mirrors the session page UI exactly.
 Detail sheets provide organised per-file breakdown.
 """
 
-from pathlib import Path
 from datetime import datetime
-from typing import List, Dict, Any
+from pathlib import Path
+from typing import Any
 
 import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from core.cleanliness import THRESHOLD_GOOD, THRESHOLD_WARNING
@@ -88,7 +88,7 @@ def _no_formulas(wb) -> None:
 
 
 def export_to_excel(
-    files_data: List[Dict[str, Any]],
+    files_data: list[dict[str, Any]],
     output_path: Path,
     include_details: bool = True,
     session_name: str = "",
@@ -130,7 +130,7 @@ def export_to_excel(
     stat_values = [str(n), f"{avg_q:.1f}%", str(good), str(warn), str(fail)]
     stat_fills  = [None, None, _GOOD_FILL, _WARN_FILL, _FAIL_FILL]
 
-    for col, (lbl, val, fill) in enumerate(zip(stat_labels, stat_values, stat_fills), 1):
+    for col, (lbl, val, fill) in enumerate(zip(stat_labels, stat_values, stat_fills, strict=True), 1):
         lc = ws.cell(row=4, column=col, value=lbl)
         lc.font, lc.fill, lc.alignment, lc.border = _HDR_FONT, _HDR_FILL, _CTR, _BORDER
         vc = ws.cell(row=5, column=col, value=val)
@@ -148,10 +148,10 @@ def export_to_excel(
                13, 13, 13, 13, 13,
                9, 9, 9]
 
-    for col, (h, w) in enumerate(zip(headers, widths), 1):
+    for col, (h, width) in enumerate(zip(headers, widths, strict=True), 1):
         c = ws.cell(row=hdr_row, column=col, value=h)
         c.font, c.fill, c.alignment, c.border = _HDR_FONT, _HDR_FILL, _CTR, _BORDER
-        ws.column_dimensions[get_column_letter(col)].width = w
+        ws.column_dimensions[get_column_letter(col)].width = width
 
     for idx, fd in enumerate(files_data, 1):
         r = hdr_row + idx
@@ -205,7 +205,7 @@ def export_to_excel(
             sheet_name = "".join(c for c in sheet_name if c not in r'\/*?:[]')
             try:
                 wsd = wb.create_sheet(title=sheet_name)
-            except Exception:
+            except ValueError:
                 wsd = wb.create_sheet(title=f"File_{idx}")
 
             status = fd.get("status", "fail")
@@ -227,7 +227,7 @@ def export_to_excel(
             # ── Sections ─────────────────────────────────────────────────
             row = 4
 
-            def _section(title, items):
+            def _section(title, items, wsd=wsd):
                 nonlocal row
                 wsd.cell(row=row, column=1, value=title).font = _SECTION_FONT
                 row += 1

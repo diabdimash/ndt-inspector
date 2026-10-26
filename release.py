@@ -20,7 +20,7 @@ import os
 import shutil
 import sys
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from version import __version__ as VERSION
@@ -74,15 +74,15 @@ def main():
         "sha256": sha256_of(zip_path),
         "size": zip_path.stat().st_size,
         "notes": notes.splitlines()[0] if notes else "",
-        "published": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "published": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
     if args.sign:
         key = os.environ.get("NDT_UPDATE_SIGNING_KEY", "").strip()
         if not key:
             sys.exit("--sign needs the NDT_UPDATE_SIGNING_KEY environment variable")
-        from core.updater import sign_manifest, verify_manifest
         from core.update_config import PUBLIC_KEY_B64
+        from core.updater import sign_manifest, verify_manifest
         manifest = sign_manifest(payload, key)
         if not PUBLIC_KEY_B64:
             sys.exit("core/update_config.py has no PUBLIC_KEY_B64; installed apps could not verify this")
@@ -93,7 +93,7 @@ def main():
 
     (OUT / "latest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     (OUT / "notes.md").write_text(notes or f"NDT Inspector {VERSION}", encoding="utf-8")
-    print(f"Release v{VERSION}: {zip_path.name} ({payload['size'] / 1024 / 1024:.1f} MB)")
+    print(f"Release v{VERSION}: {zip_path.name} ({zip_path.stat().st_size / 1024 / 1024:.1f} MB)")
     print(f"  sha256 {payload['sha256']}")
     print(f"  {OUT / 'latest.json'}")
 

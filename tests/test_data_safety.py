@@ -155,6 +155,7 @@ def test_data_moves_from_roaming_profile_once(isolated_data_dir, monkeypatch):
 
 def test_reports_state_version_method_and_fingerprint(tmp_path):
     import openpyxl
+
     from export import export_to_excel, export_to_pdf
     data = [{"filename": "f.csv", "status": "good", "quality_pct": 95.0, "file_sha256": "deadbeef"}]
     out = export_to_excel(data, tmp_path / "r.xlsx", session_name="S", generated_by="alice")

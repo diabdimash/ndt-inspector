@@ -8,16 +8,23 @@ from pathlib import Path
 
 from nicegui import ui
 
-from ui_common import new_dialog, notify, badge, qcolor, sep, gap, safe_filename
 from core.presets import (
-    manufacturer_options, get_pipe_types, get_joint_types,
-    get_nominal, PIPE_TYPE_CODES,
+    PIPE_TYPE_CODES,
+    get_joint_types,
+    get_nominal,
+    get_pipe_types,
+    manufacturer_options,
 )
 from core.storage import (
-    rename_session, update_session_meta,
-    update_file, delete_files, current_user,
+    current_user,
+    delete_files,
+    rename_session,
+    update_file,
+    update_session_meta,
 )
 from export import export_to_excel, export_to_pdf
+from ui_common import badge, gap, new_dialog, notify, qcolor, safe_filename, sep
+from views.dialogs import show_detail, show_presets_dialog, show_upload_dialog
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +65,6 @@ def _build_report(builder, data, session_name, suffix):
 
 
 def inspector_view(state, body_refresh):
-    from views.dialogs import show_upload_dialog, show_presets_dialog
 
     @ui.refreshable
     def content_area():
@@ -382,7 +388,6 @@ def _val_pct_html(val, total, color="", note=""):
 
 
 def _render_table(state, tbl_refresh, summary):
-    from views.dialogs import show_detail
 
     files = state.sorted_files()
 

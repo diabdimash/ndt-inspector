@@ -21,9 +21,9 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Any
 
-from core.paths import get_data_dir  # noqa: F401  (re-exported)
+from core.paths import get_data_dir
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ _STATS_COLUMNS = (
 _STATS_DEFAULTS = {"status": "fail", "min_value": None, "max_value": None, "mean_value": None}
 
 
-def _stats_values(stats: Dict) -> list:
+def _stats_values(stats: dict) -> list:
     return [stats.get(c, _STATS_DEFAULTS.get(c, 0)) for c in _STATS_COLUMNS]
 
 
@@ -156,7 +156,7 @@ def current_user() -> str:
     """Windows user name, recorded as the reviewer of cell reviews."""
     try:
         return getpass.getuser()
-    except Exception:
+    except (OSError, KeyError, ImportError):
         return ""
 
 
@@ -270,13 +270,13 @@ def _init_schema(conn: sqlite3.Connection, db_path: Path):
 
 # ── Compression helpers ──────────────────────────────────────────────────────
 
-def _compress_grid(grid_data: List[List[Any]]) -> bytes:
+def _compress_grid(grid_data: list[list[Any]]) -> bytes:
     """Serialize grid to JSON then gzip. Typically 10-15x compression."""
     raw = json.dumps(grid_data, separators=(",", ":")).encode("utf-8")
     return gzip.compress(raw, compresslevel=6)
 
 
-def _decompress_grid(blob: bytes) -> List[List[Any]]:
+def _decompress_grid(blob: bytes) -> list[list[Any]]:
     """Decompress gzip blob back to grid."""
     raw = gzip.decompress(blob)
     return json.loads(raw)
@@ -302,11 +302,12 @@ def create_session(name: str = "", manufacturer: str = "MR-6") -> str:
     return sid
 
 
-def update_session_meta(session_id: str, name: Optional[str] = None,
-                         manufacturer: Optional[str] = None):
+def update_session_meta(session_id: str, name: str | None = None,
+                         manufacturer: str | None = None):
     """Update session name and/or manufacturer."""
     conn = _get_conn()
-    parts, vals = [], []
+    parts: list[str] = []
+    vals: list[Any] = []
     if name is not None:
         parts.append("name=?"); vals.append(name)
     if manufacturer is not None:
@@ -330,7 +331,7 @@ def delete_session(session_id: str):
     conn.commit()
 
 
-def list_sessions() -> List[Dict]:
+def list_sessions() -> list[dict]:
     """List all sessions with file counts and quality stats. Instant — no grid data read."""
     conn = _get_conn()
     rows = conn.execute("""
@@ -373,7 +374,7 @@ def manufacturer_usage(name: str) -> int:
     return r[0]
 
 
-def get_session(session_id: str) -> Optional[Dict]:
+def get_session(session_id: str) -> dict | None:
     """Get session metadata only (no files)."""
     conn = _get_conn()
     r = conn.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
@@ -388,13 +389,13 @@ def get_session(session_id: str) -> Optional[Dict]:
 
 # ── File CRUD ────────────────────────────────────────────────────────────────
 
-def add_file(session_id: str, filename: str, grid_data: List[List[Any]],
-             row_labels: List[str], col_labels: List[str],
+def add_file(session_id: str, filename: str, grid_data: list[list[Any]],
+             row_labels: list[str], col_labels: list[str],
              rows: int, cols: int, file_size_kb: float,
              manufacturer: str = "", pipe_type: str = "Main Tube",
              joint_type: str = "Slick", nominal_in: float = 1.0,
              minimum_mm: float = 0.0,
-             stats: Optional[Dict] = None,
+             stats: dict | None = None,
              file_sha256: str = "") -> int:
     """
     Add a file to a session. Compresses grid and stores as blob.
@@ -409,7 +410,8 @@ def add_file(session_id: str, filename: str, grid_data: List[List[Any]],
         "session_id", "filename", "manufacturer", "pipe_type", "joint_type",
         "nominal_in", "minimum_mm", "rows", "cols", "file_size_kb",
         "row_labels", "col_labels", "grid_blob", "file_sha256",
-    ) + _STATS_COLUMNS + ("created_at",)
+        *_STATS_COLUMNS, "created_at",
+    )
     vals = [session_id, filename, manufacturer, pipe_type, joint_type,
             nominal_in, minimum_mm, rows, cols, file_size_kb,
             json.dumps(row_labels), json.dumps(col_labels), blob, file_sha256,
@@ -424,7 +426,7 @@ def add_file(session_id: str, filename: str, grid_data: List[List[Any]],
     return cur.lastrowid
 
 
-def update_file_stats(file_id: int, stats: Dict):
+def update_file_stats(file_id: int, stats: dict):
     """Update cached stats for a file after recalculation."""
     conn = _get_conn()
     conn.execute(
@@ -434,14 +436,15 @@ def update_file_stats(file_id: int, stats: Dict):
     conn.commit()
 
 
-def update_file(file_id: int, pipe_type: Optional[str] = None,
-                joint_type: Optional[str] = None,
-                nominal_in: Optional[float] = None,
-                minimum_mm: Optional[float] = None,
-                manufacturer: Optional[str] = None):
+def update_file(file_id: int, pipe_type: str | None = None,
+                joint_type: str | None = None,
+                nominal_in: float | None = None,
+                minimum_mm: float | None = None,
+                manufacturer: str | None = None):
     """Update file config (no grid rewrite needed)."""
     conn = _get_conn()
-    parts, vals = [], []
+    parts: list[str] = []
+    vals: list[Any] = []
     if pipe_type is not None:     parts.append("pipe_type=?");   vals.append(pipe_type)
     if joint_type is not None:    parts.append("joint_type=?");  vals.append(joint_type)
     if nominal_in is not None:    parts.append("nominal_in=?");  vals.append(nominal_in)
@@ -461,7 +464,7 @@ def delete_file(file_id: int):
     conn.commit()
 
 
-def delete_files(file_ids: List[int]):
+def delete_files(file_ids: list[int]):
     """Delete multiple files in one transaction."""
     if not file_ids:
         return
@@ -471,7 +474,7 @@ def delete_files(file_ids: List[int]):
     conn.commit()
 
 
-def load_session_files(session_id: str) -> List[Dict]:
+def load_session_files(session_id: str) -> list[dict]:
     """
     Load all files for a session, decompressing grids.
     This is the only expensive operation — called once when opening a session.
@@ -503,7 +506,7 @@ def load_session_files(session_id: str) -> List[Dict]:
     return result
 
 
-def load_session_meta(session_id: str) -> List[Dict]:
+def load_session_meta(session_id: str) -> list[dict]:
     """
     Load all files for a session WITH cached stats but WITHOUT grid data.
     This is the fast path for session open — no grid decompression at all.
@@ -541,7 +544,7 @@ def load_session_meta(session_id: str) -> List[Dict]:
     return result
 
 
-def load_file_grid(file_id: int) -> Optional[Dict]:
+def load_file_grid(file_id: int) -> dict | None:
     """
     Load and decompress grid data for a single file.
     Only called when user opens detail dialog or recalculation is needed.
@@ -568,7 +571,7 @@ def load_file_grid(file_id: int) -> Optional[Dict]:
     }
 
 
-def list_session_files_meta(session_id: str) -> List[Dict]:
+def list_session_files_meta(session_id: str) -> list[dict]:
     """List file metadata only (no grid, no stats). For quick display."""
     conn = _get_conn()
     rows = conn.execute(
@@ -622,7 +625,7 @@ def migrate_json_sessions():
             # Rename old file so we don't re-import
             jp.rename(jp.with_suffix(".json.migrated"))
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one bad file must not stop the others
             log.warning("Migration warning: %s: %s", jp.name, e)
             continue
 
@@ -680,11 +683,11 @@ def upsert_cell_review(
     file_id: int, row_idx: int, col_idx: int,
     row_label: str, col_label: str, cell_value: float,
     is_real: bool,
-    front_ns: Optional[float] = None,
-    back_ns: Optional[float] = None,
-    calc_thickness_mm: Optional[float] = None,
-    reviewer: Optional[str] = None,
-    minimum_mm: Optional[float] = None,
+    front_ns: float | None = None,
+    back_ns: float | None = None,
+    calc_thickness_mm: float | None = None,
+    reviewer: str | None = None,
+    minimum_mm: float | None = None,
 ):
     """Insert or update a cell review (real/not-real marking) and append it
     to the cell's review history."""
@@ -718,7 +721,7 @@ def _log_review(conn, file_id, row_idx, col_idx, action, cell_value, front_ns, b
     )
 
 
-def get_review_history(file_id: int) -> List[Dict]:
+def get_review_history(file_id: int) -> list[dict]:
     """Every review action on a file, oldest first."""
     rows = _get_conn().execute(
         "SELECT row_idx, col_idx, action, cell_value, calc_thickness_mm, minimum_mm, "
@@ -728,7 +731,7 @@ def get_review_history(file_id: int) -> List[Dict]:
     return [dict(r) for r in rows]
 
 
-def get_cell_reviews(file_id: int) -> Dict[Tuple[int, int], Dict]:
+def get_cell_reviews(file_id: int) -> dict[tuple[int, int], dict]:
     """
     Load all cell reviews for a file.
     Returns dict keyed by (row_idx, col_idx).
@@ -767,7 +770,7 @@ def get_confirmed_real(file_id: int) -> set:
 
 
 def delete_cell_review(file_id: int, row_idx: int, col_idx: int,
-                       reviewer: Optional[str] = None):
+                       reviewer: str | None = None):
     """Clear a cell's current review. The history keeps the earlier review
     and records who cleared it."""
     reviewer = current_user() if reviewer is None else reviewer

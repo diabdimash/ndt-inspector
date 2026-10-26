@@ -20,9 +20,9 @@ import io
 import os
 import re
 import tempfile
-from pathlib import Path
-from typing import List, Tuple, Optional, Any
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
 
 @dataclass
@@ -31,13 +31,13 @@ class GridFile:
 
     filename: str
     filepath: str
-    grid_data: List[List[Any]]
+    grid_data: list[list[Any]]
     rows: int
     cols: int
     file_size_kb: float
-    row_labels: List[str] = field(default_factory=list)
-    col_labels: List[str] = field(default_factory=list)
-    error: Optional[str] = None
+    row_labels: list[str] = field(default_factory=list)
+    col_labels: list[str] = field(default_factory=list)
+    error: str | None = None
 
     @property
     def is_valid(self) -> bool:
@@ -55,7 +55,7 @@ class GridFile:
 _DECIMAL_COMMA = re.compile(r"^[-+]?\d+,\d+$")
 
 
-def _to_float_safe(value: Any) -> Optional[float]:
+def _to_float_safe(value: Any) -> float | None:
     """Try to convert a value to float; return None on failure."""
     if value is None:
         return None
@@ -87,18 +87,18 @@ def _is_number(v: Any) -> bool:
     return isinstance(v, float)
 
 
-def _non_empty(row: List[Any]) -> List[Any]:
+def _non_empty(row: list[Any]) -> list[Any]:
     return [v for v in row if v is not None]
 
 
-def _is_data_like(row: List[Any]) -> bool:
+def _is_data_like(row: list[Any]) -> bool:
     """At least two numbers, and numbers make up at least half the row."""
     cells = _non_empty(row)
     nums = sum(1 for v in cells if _is_number(v))
     return nums >= 2 and nums * 2 >= len(cells)
 
 
-def _is_position_header(row: List[Any]) -> bool:
+def _is_position_header(row: list[Any]) -> bool:
     """'Position, 0, 6, 12' or ', 0, 6, 12': a label (or blank) corner cell
     followed by numeric column positions."""
     if len(row) < 2:
@@ -108,7 +108,7 @@ def _is_position_header(row: List[Any]) -> bool:
         and all(_is_number(v) for v in rest)
 
 
-def _is_header_row(row: List[Any]) -> bool:
+def _is_header_row(row: list[Any]) -> bool:
     """Header if any cell is text, or a blank corner with numeric positions."""
     cells = _non_empty(row)
     if not cells:
@@ -118,12 +118,12 @@ def _is_header_row(row: List[Any]) -> bool:
     return row[0] is None and _is_position_header(row)
 
 
-def _is_index_column(data_rows: List[List[Any]]) -> bool:
+def _is_index_column(data_rows: list[list[Any]]) -> bool:
     """Header-less files: is the first column a sequential position index?"""
     if not data_rows or len(data_rows) < 2:
         return False
     first = [row[0] if row else None for row in data_rows]
-    numeric = [v for v in first if _is_number(v)]
+    numeric: list[float] = [v for v in first if isinstance(v, float)]
     if len(numeric) < 2 or len(numeric) < len(first):
         return False
     diffs = [numeric[i + 1] - numeric[i] for i in range(len(numeric) - 1)]
@@ -141,9 +141,9 @@ def _label(v: Any) -> str:
 
 
 def _extract_labels_and_data(
-    raw_rows: List[List[Any]],
+    raw_rows: list[list[Any]],
     force_index: bool = False,
-) -> Tuple[List[List[Any]], List[str], List[str]]:
+) -> tuple[list[list[Any]], list[str], list[str]]:
     """
     Detect and strip header row / position column.
 
@@ -162,7 +162,7 @@ def _extract_labels_and_data(
         return [], [], []
 
     has_header = _is_header_row(raw_rows[0])
-    header_row = raw_rows[0] if has_header else None
+    header_row: list[Any] = raw_rows[0] if has_header else []
     data_rows = raw_rows[1:] if has_header else raw_rows
 
     if not data_rows:
@@ -179,8 +179,8 @@ def _extract_labels_and_data(
     header_cells = list(header_row[start:]) if has_header else []
 
     # Build row labels and strip index column
-    row_labels: List[str] = []
-    grid_data: List[List[Any]] = []
+    row_labels: list[str] = []
+    grid_data: list[list[Any]] = []
     for r_idx, row in enumerate(data_rows):
         if has_index:
             label = row[0] if row else None
@@ -238,8 +238,8 @@ def _strip_mm(s: str) -> str:
 
 
 def _rows_from_text(
-    all_rows: List[List[str]], decimal_comma: bool,
-) -> Tuple[List[List[Any]], bool, Optional[str]]:
+    all_rows: list[list[str]], decimal_comma: bool,
+) -> tuple[list[list[Any]], bool, str | None]:
     """Skip instrument metadata above the grid and convert cells.
 
     Returns (rows, first_column_is_positions, error).
@@ -288,7 +288,7 @@ def _rows_from_text(
 # CSV / Excel readers
 # ---------------------------------------------------------------------------
 
-def _read_csv_rows(filepath: str) -> Tuple[List[List[str]], bool]:
+def _read_csv_rows(filepath: str) -> tuple[list[list[str]], bool]:
     """Rows of text, and whether decimal commas are possible."""
     raw = Path(filepath).read_bytes()
     for enc in ("utf-8-sig", "cp1252"):
@@ -320,7 +320,7 @@ def _excel_text(v: Any) -> str:
     return str(v)
 
 
-def _read_excel_rows(filepath: str) -> List[List[str]]:
+def _read_excel_rows(filepath: str) -> list[list[str]]:
     import openpyxl
 
     wb = openpyxl.load_workbook(filepath, data_only=True, read_only=True)
@@ -363,7 +363,7 @@ def parse_file(filepath: str) -> GridFile:
                                "Legacy .xls is not supported, save the file as .xlsx or .csv")
         else:
             return _error_file(path, filepath, file_size_kb, f"Unsupported file format: {ext}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - any reader failure becomes this file's error
         kind = "CSV" if ext == ".csv" else "Excel"
         return _error_file(path, filepath, file_size_kb, f"Failed to parse {kind}: {e}")
 
@@ -408,7 +408,7 @@ def parse_file_bytes(filename: str, content: bytes) -> GridFile:
         result.file_size_kb = len(content) / 1024
         return result
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - reported as this upload's error
         return GridFile(
             filename=filename, filepath="",
             grid_data=[], rows=0, cols=0,

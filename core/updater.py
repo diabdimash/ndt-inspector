@@ -36,12 +36,11 @@ import threading
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
 
 from core import update_config
-
 from core.paths import get_data_dir
 
 log = logging.getLogger(__name__)
@@ -134,8 +133,9 @@ def _is_url(loc: str) -> bool:
 
 def _open(loc: str):
     if _is_url(loc):
-        req = urllib.request.Request(loc, headers={"User-Agent": "NDT-Inspector-Updater"})
-        return urllib.request.urlopen(req, timeout=_TIMEOUT)
+        # http(s) for releases, file: for a network share; _is_url allows nothing else
+        req = urllib.request.Request(loc, headers={"User-Agent": "NDT-Inspector-Updater"})  # noqa: S310
+        return urllib.request.urlopen(req, timeout=_TIMEOUT)  # noqa: S310
     return open(loc, "rb")
 
 
@@ -148,7 +148,7 @@ def _resolve(base: str, ref: str) -> str:
     return os.path.join(os.path.dirname(base), ref)
 
 
-def check_for_update(current_version: str, location: Optional[str] = None) -> Optional[UpdateInfo]:
+def check_for_update(current_version: str, location: str | None = None) -> UpdateInfo | None:
     """Return info about a newer release, or None if this version is current.
 
     Raises UpdateError when the manifest cannot be read or is not signed
@@ -190,8 +190,8 @@ _DOWNLOAD_LOCK = threading.Lock()
 
 def download_update(
     info: UpdateInfo,
-    progress: Optional[Callable[[int, int], None]] = None,
-    cancel: Optional[threading.Event] = None,
+    progress: Callable[[int, int], None] | None = None,
+    cancel: threading.Event | None = None,
 ) -> Path:
     """Download, verify and unpack a release. Returns the staged app folder.
 
@@ -259,7 +259,7 @@ def _download_locked(info, progress, cancel) -> Path:
     return app_dir
 
 
-def _find_app_dir(root: Path) -> Optional[Path]:
+def _find_app_dir(root: Path) -> Path | None:
     def ok(d: Path) -> bool:
         return (d / APP_EXE).is_file() and (d / "_internal").is_dir()
     if ok(root):
@@ -280,7 +280,7 @@ def install_dir() -> Path:
     return Path(sys.executable).resolve().parent
 
 
-def can_install() -> Optional[str]:
+def can_install() -> str | None:
     """None if this copy can update itself, else the reason it cannot."""
     if not is_frozen():
         return "Updates install only in the packaged app (running from source)"
@@ -383,7 +383,7 @@ def write_update_script(path: Path) -> Path:
     return path
 
 
-def last_update_problem() -> Optional[str]:
+def last_update_problem() -> str | None:
     """If the last update attempt failed, its message (reported only once)."""
     log_path = updates_dir() / "update.log"
     try:
@@ -418,8 +418,9 @@ def install_and_restart(staged_app_dir: Path) -> Path:
     if os.name == "nt":
         # Hidden console of its own, independent of the app's process
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-    subprocess.Popen(
-        ["cmd.exe", "/c", str(script)],
+    cmd = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe")
+    subprocess.Popen(  # noqa: S603 - runs the script this function just wrote
+        [cmd, "/c", str(script)],
         cwd=tempfile.gettempdir(),   # never hold a handle on the install folder
         env=env,
         creationflags=flags,

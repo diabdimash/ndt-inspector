@@ -10,7 +10,7 @@ import zipfile
 import openpyxl
 import pytest
 
-from core import parse_file_bytes, calculate_stats_fast
+from core import calculate_stats_fast, parse_file_bytes
 
 
 def _parse(name, content):

@@ -6,13 +6,12 @@ combination.  Ships with three built-in manufacturers (MR-6, HMF, FT-H)
 and supports user-defined custom manufacturers saved to disk.
 """
 
-import json
-import os
 import copy
+import json
 import logging
-from pathlib import Path
-from typing import Dict, List, Optional
+import os
 import re
+from pathlib import Path
 
 from core.paths import get_data_dir
 
@@ -21,7 +20,7 @@ log = logging.getLogger(__name__)
 
 # ── Built-in defaults ────────────────────────────────────────────────────────
 
-_DEFAULT_PRESETS: Dict = {
+_DEFAULT_PRESETS: dict = {
     "MR-6": {
         "Main Tube": {
             "Slick":   {"nominal_wall_in": 1.000, "external_diameter_in": 21.25},
@@ -90,7 +89,7 @@ def _presets_path() -> Path:
     return get_data_dir() / "presets.json"
 
 
-def _merge_over_defaults(user: Dict) -> Dict:
+def _merge_over_defaults(user: dict) -> dict:
     """Built-in models with the user's values layered on top.
 
     Built-in models and pipe/joint entries that a newer release adds (or
@@ -114,27 +113,27 @@ def _merge_over_defaults(user: Dict) -> Dict:
 
 # One presets object per data folder, shared by every browser tab, so a
 # save in one tab cannot drop models another tab added.
-_SHARED: Dict[str, Dict] = {}
+_SHARED: dict[str, dict] = {}
 
 
-def load_presets() -> Dict:
+def load_presets() -> dict:
     """The shared presets (built-ins plus the user's file)."""
     key = str(_presets_path())
     if key not in _SHARED:
-        user: Dict = {}
+        user: dict = {}
         for path in (_presets_path(), _legacy_presets_path()):
             if path.exists():
                 try:
-                    with open(path, "r", encoding="utf-8") as f:
+                    with open(path, encoding="utf-8") as f:
                         user = json.load(f)
                     break
-                except Exception as e:
+                except (OSError, ValueError) as e:
                     log.warning("Could not read presets %s: %s", path, e)
         _SHARED[key] = _merge_over_defaults(user)
     return _SHARED[key]
 
 
-def save_presets(presets: Dict) -> None:
+def save_presets(presets: dict) -> None:
     """Persist presets atomically (a crash mid-save keeps the old file)."""
     path = _presets_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -148,11 +147,11 @@ def save_presets(presets: Dict) -> None:
 
 # ── Queries ──────────────────────────────────────────────────────────────────
 
-def get_manufacturers(presets: Dict) -> List[str]:
+def get_manufacturers(presets: dict) -> list[str]:
     return list(presets.keys())
 
 
-def manufacturer_options(presets: Dict, current: Optional[str]) -> List[str]:
+def manufacturer_options(presets: dict, current: str | None) -> list[str]:
     """Dropdown options that always include ``current``, even if that model
     has since been removed from the presets (a dropdown whose value is not
     among its options fails to render)."""
@@ -162,21 +161,21 @@ def manufacturer_options(presets: Dict, current: Optional[str]) -> List[str]:
     return options
 
 
-def get_pipe_types() -> List[str]:
+def get_pipe_types() -> list[str]:
     return ["Main Tube", "Choke/Kill Line", "Booster Line"]
 
 
-def get_joint_types(pipe_type: str) -> List[str]:
+def get_joint_types(pipe_type: str) -> list[str]:
     if pipe_type == "Main Tube":
         return ["Slick", "Buoyant"]
     return ["Standard"]
 
 
 def get_nominal(
-    presets: Dict,
+    presets: dict,
     manufacturer: str,
     pipe_type: str,
-    joint_type: Optional[str] = None,
+    joint_type: str | None = None,
 ) -> float:
     """Look up nominal wall thickness (inches) for a configuration."""
     if joint_type is None:
@@ -189,7 +188,7 @@ def get_nominal(
 
 # ── Auto-detection ───────────────────────────────────────────────────────────
 
-def _filename_tokens(filename: str) -> List[str]:
+def _filename_tokens(filename: str) -> list[str]:
     """
     Split a filename stem into upper-case word tokens.
 
@@ -199,7 +198,7 @@ def _filename_tokens(filename: str) -> List[str]:
     patterns like "MainTube" still match.
     """
     stem = Path(filename).stem
-    tokens: List[str] = []
+    tokens: list[str] = []
     for run in re.findall(r"[A-Za-z]+|\d+", stem):
         tokens.append(run.upper())
         parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", run)
@@ -208,7 +207,7 @@ def _filename_tokens(filename: str) -> List[str]:
     return tokens
 
 
-def detect_pipe_type(filename: str) -> Optional[str]:
+def detect_pipe_type(filename: str) -> str | None:
     """Detect pipe type from whole-word tokens in the filename.
 
     The first token (left to right) that names a pipe type wins, so
@@ -225,7 +224,7 @@ def detect_pipe_type(filename: str) -> Optional[str]:
     return None
 
 
-def detect_joint_type(filename: str) -> Optional[str]:
+def detect_joint_type(filename: str) -> str | None:
     """Detect joint type from filename (Main Tube only)."""
     tokens = _filename_tokens(filename)
     if any(t.startswith("BUO") for t in tokens):
@@ -237,7 +236,7 @@ def detect_joint_type(filename: str) -> Optional[str]:
 
 # ── Mutations ────────────────────────────────────────────────────────────────
 
-def _default_manufacturer_data() -> Dict:
+def _default_manufacturer_data() -> dict:
     """Template for a new custom manufacturer."""
     return {
         "Main Tube": {
@@ -253,11 +252,11 @@ def _default_manufacturer_data() -> Dict:
     }
 
 
-def add_manufacturer(presets: Dict, name: str) -> None:
+def add_manufacturer(presets: dict, name: str) -> None:
     if name and name not in presets:
         presets[name] = _default_manufacturer_data()
 
 
-def delete_manufacturer(presets: Dict, name: str) -> None:
+def delete_manufacturer(presets: dict, name: str) -> None:
     if name in presets and name not in BUILT_IN_MANUFACTURERS:
         del presets[name]

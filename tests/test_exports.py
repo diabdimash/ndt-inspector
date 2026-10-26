@@ -1,9 +1,9 @@
 import openpyxl
-
 from conftest import SAMPLES
+
+import models
 from core import parse_file
 from export import export_to_excel, export_to_pdf
-import models
 
 
 def _file_with_review():
@@ -48,6 +48,7 @@ def test_pdf_title_with_markup_characters(tmp_path):
 
 def test_build_report_returns_bytes_and_cleans_up(tmp_path, monkeypatch):
     import tempfile
+
     from views.inspector import _build_report
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     fa = _file_with_review()

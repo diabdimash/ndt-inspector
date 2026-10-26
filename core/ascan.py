@@ -19,8 +19,8 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,9 @@ class AScanHeader:
     num_samples: int = 392
     probe_delay_us: float = 0.0           # µs
     velocity_from_file: bool = False      # False → the default above is used
+    # Set when gate width and sample rate in the header imply different
+    # sample spacings (the time axis, and so thickness, uses the gate width)
+    timing_mismatch: str | None = None
 
 
 @dataclass
@@ -42,21 +45,21 @@ class AScanIndex:
     """Index for fast random access into a large A-scan file."""
     filepath: str
     header: AScanHeader = field(default_factory=AScanHeader)
-    positions: Dict[Tuple[float, float], int] = field(default_factory=dict)
+    positions: dict[tuple[float, float], int] = field(default_factory=dict)
     encoding: str = "utf-8"
     # (x_pos, y_pos) → byte offset in file
 
-    _xs: Optional[List[float]] = field(default=None, repr=False)
-    _ys: Optional[List[float]] = field(default=None, repr=False)
+    _xs: list[float] | None = field(default=None, repr=False)
+    _ys: list[float] | None = field(default=None, repr=False)
 
     @property
-    def x_positions(self) -> List[float]:
+    def x_positions(self) -> list[float]:
         if self._xs is None:
             self._xs = sorted(set(k[0] for k in self.positions))
         return self._xs
 
     @property
-    def y_positions(self) -> List[float]:
+    def y_positions(self) -> list[float]:
         if self._ys is None:
             self._ys = sorted(set(k[1] for k in self.positions))
         return self._ys
@@ -71,11 +74,11 @@ class AScanData:
     """A single A-scan waveform."""
     x_pos: float
     y_pos: float
-    amplitudes: List[float]   # % FSH values
+    amplitudes: list[float]   # % FSH values
     header: AScanHeader
 
     @property
-    def time_axis_ns(self) -> List[float]:
+    def time_axis_ns(self) -> list[float]:
         """Time values (ns) for each sample point.
 
         Uses the gate width when the header has one, otherwise the sample
@@ -94,9 +97,14 @@ class AScanData:
 
     def calc_thickness_mm(self, front_ns: float, back_ns: float) -> float:
         """Calculate wall thickness from front/back wall cursor positions."""
-        delta_ns = abs(back_ns - front_ns)
-        # thickness = (time * velocity) / 2  (pulse-echo: sound travels there and back)
-        return delta_ns * self.header.velocity_mps / 2e6  # ns * m/s / 1e6 → mm
+        return abs(ns_to_depth_mm(back_ns, self.header.velocity_mps)
+                   - ns_to_depth_mm(front_ns, self.header.velocity_mps))
+
+
+def ns_to_depth_mm(ns: float, velocity_mps: float) -> float:
+    """Pulse-echo depth: sound travels there and back, so half the path.
+    ns * m/s = 1e-9 m * ... → mm is ns * v / 2e6."""
+    return ns * velocity_mps / 2e6
 
 
 # ── Header parsing ──────────────────────────────────────────────────────────
@@ -171,9 +179,23 @@ def _detect_encoding(path: Path) -> str:
     return 'utf-8'
 
 
+def _check_timing(header: AScanHeader) -> None:
+    """Flag headers whose gate width and sample rate disagree by > 1 %."""
+    n = header.num_samples
+    if header.gate_width_ns > 0 and header.sample_rate_hz > 0 and n > 1:
+        from_rate = (n - 1) * 1e9 / header.sample_rate_hz
+        diff = abs(from_rate - header.gate_width_ns) / header.gate_width_ns
+        if diff > 0.01:
+            header.timing_mismatch = (
+                f"Gate width {header.gate_width_ns:g} ns and sample rate "
+                f"{header.sample_rate_hz:g} Hz ({n} samples) disagree by {diff:.0%}; "
+                "the time axis uses the gate width")
+            log.warning("A-scan header: %s", header.timing_mismatch)
+
+
 # ── Indexing ────────────────────────────────────────────────────────────────
 
-def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
+def index_ascan_file(filepath: str) -> AScanIndex | None:
     path = Path(filepath)
     if not path.exists() or not path.is_file():
         log.warning("A-scan file not found: %s", filepath)
@@ -194,7 +216,7 @@ def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
         head_text = head_bytes.decode(enc, errors="replace")
         for line in head_text.splitlines():
             _parse_header_line(line.strip(), header)
-    except Exception as e:
+    except (OSError, UnicodeError) as e:
         log.warning("A-scan header parse error in %s: %s", filepath, e)
 
     # Binary scan for position markers in large chunks
@@ -248,13 +270,14 @@ def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
 
                 file_offset += CHUNK
 
+        _check_timing(header)
         idx.header = header
         idx.encoding = enc
         log.info("Indexed %d A-scan positions in %.1fs (%s, %s)",
                  idx.count, time.time() - t0, enc, filepath)
         return idx
 
-    except Exception:
+    except Exception:   # any failure means the file cannot be indexed (logged)
         log.exception("Failed to index A-scan file %s", filepath)
         return None
 
@@ -262,12 +285,12 @@ def index_ascan_file(filepath: str) -> Optional[AScanIndex]:
 # Indexing a 1 GB file takes seconds, so indexes are cached per file and
 # rebuilt only when the file changes on disk. Only the most recently used
 # few are kept: each holds an entry per scan position.
-_INDEX_CACHE: "OrderedDict[str, Tuple[float, int, AScanIndex]]" = OrderedDict()
+_INDEX_CACHE: "OrderedDict[str, tuple[float, int, AScanIndex]]" = OrderedDict()
 _INDEX_CACHE_SIZE = 3
 _INDEX_LOCK = threading.Lock()
 
 
-def get_index(filepath: str) -> Optional[AScanIndex]:
+def get_index(filepath: str) -> AScanIndex | None:
     """Return a cached index for ``filepath``, (re)building it if needed."""
     try:
         st = os.stat(filepath)
@@ -289,7 +312,7 @@ def get_index(filepath: str) -> Optional[AScanIndex]:
     return idx
 
 
-def read_ascan(filepath: str, offset: int, header: AScanHeader, encoding: str = "utf-8") -> Optional[AScanData]:
+def read_ascan(filepath: str, offset: int, header: AScanHeader, encoding: str = "utf-8") -> AScanData | None:
     """Read a single A-scan from file at given byte offset. Uses binary seek for accuracy."""
     try:
         # Room for every sample (up to ~10 chars each, x2 for UTF-16) plus the header line
@@ -304,7 +327,7 @@ def read_ascan(filepath: str, offset: int, header: AScanHeader, encoding: str = 
 
         # First line should be the position header
         x, y = 0.0, 0.0
-        amplitudes = []
+        amplitudes: list[float] = []
         for line in lines:
             stripped = line.strip()
             if not stripped:
@@ -335,12 +358,12 @@ def read_ascan(filepath: str, offset: int, header: AScanHeader, encoding: str = 
 
         return AScanData(x_pos=x, y_pos=y, amplitudes=amplitudes, header=header)
 
-    except Exception as e:
+    except (OSError, UnicodeError, ValueError) as e:
         log.warning("Error reading A-scan at offset %s in %s: %s", offset, filepath, e)
         return None
 
 
-def _nearest(sorted_vals: List[float], target: float) -> float:
+def _nearest(sorted_vals: list[float], target: float) -> float:
     i = bisect.bisect_left(sorted_vals, target)
     if i == 0:
         return sorted_vals[0]
@@ -354,7 +377,7 @@ def find_nearest_position(
     index: AScanIndex,
     target_x: float,
     target_y: float,
-) -> Optional[Tuple[float, float]]:
+) -> tuple[float, float] | None:
     """
     Find the nearest indexed A-scan position to the given target coordinates.
     Returns (x, y) tuple or None if index is empty.
@@ -384,9 +407,9 @@ class AScanLookupError(Exception):
     """No A-scan can be matched to a grid cell (the message says why)."""
 
 
-def _axis_tolerance(values: List[float]) -> float:
+def _axis_tolerance(values: list[float]) -> float:
     """Half the typical spacing of the scan raster along one axis."""
-    steps = sorted(b - a for a, b in zip(values, values[1:]) if b - a > 1e-9)
+    steps = sorted(b - a for a, b in pairwise(values) if b - a > 1e-9)
     if not steps:
         return 0.5
     return steps[len(steps) // 2] / 2 + 1e-6
@@ -405,7 +428,7 @@ def find_ascan_for_cell(index: AScanIndex, row_label, col_label) -> AScanData:
     except (ValueError, TypeError):
         raise AScanLookupError(
             f"Cell ({row_label}, {col_label}) has no numeric position, "
-            "so its A-scan cannot be located")
+            "so its A-scan cannot be located") from None
 
     pos = find_nearest_position(index, target_x, target_y)
     if pos is None:
@@ -423,7 +446,7 @@ def find_ascan_for_cell(index: AScanIndex, row_label, col_label) -> AScanData:
     return ascan
 
 
-def get_ascan_for_cell(index, row_label, col_label) -> Optional[AScanData]:
+def get_ascan_for_cell(index, row_label, col_label) -> AScanData | None:
     """Like find_ascan_for_cell, but returns None instead of raising."""
     try:
         return find_ascan_for_cell(index, row_label, col_label)
