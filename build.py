@@ -11,7 +11,6 @@ Usage:
 
 import argparse
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -20,14 +19,23 @@ from pathlib import Path
 import nicegui
 
 APP_NAME = "NDT Inspector"
-VERSION = "2.0"
+VERSION = "2.1"
 
 ROOT = Path(__file__).parent
 STAGING_DIR = ROOT / "_staging"
 
 # Only compile business logic — UI files break with Cython
 SOURCE_DIRS_COMPILE = ["core", "export"]
-SOURCE_FILES_COMPILE = ["models.py", "config.py"]
+SOURCE_FILES_COMPILE = ["models.py"]
+
+# PyInstaller cannot see imports made from inside a compiled .pyd, so every
+# module the compiled code imports must be declared here.
+HIDDEN_IMPORTS = [
+    "core.ascan", "core.cleanliness", "core.grid_parser", "core.presets", "core.storage",
+    "export.excel_export", "export.pdf_export", "models",
+    "bisect", "csv", "gzip", "json", "logging", "sqlite3", "tempfile", "threading", "uuid",
+]
+COLLECT_ALL = ["openpyxl", "reportlab", "et_xmlfile"]
 
 
 def clean():
@@ -92,11 +100,18 @@ def cython_compile(source_dir):
         print("[cython] ERROR: Compilation failed!")
         sys.exit(1)
 
-    # Clean: remove .c files, setup.py, build/
+    # Clean: remove .c files and the readable .py sources (otherwise
+    # PyInstaller may bundle the source next to the compiled module),
+    # setup.py, build/
     for f in py_files:
-        c = source_dir / Path(f).with_suffix(".c")
-        if c.exists():
-            c.unlink()
+        for suffix in (".c", ".py"):
+            p = source_dir / Path(f).with_suffix(suffix)
+            if p.exists():
+                p.unlink()
+        if not list((source_dir / Path(f).parent).glob(Path(f).stem + ".*.pyd")) and \
+           not list((source_dir / Path(f).parent).glob(Path(f).stem + ".*.so")):
+            print(f"[cython] ERROR: no compiled module for {f}")
+            sys.exit(1)
     (source_dir / "setup.py").unlink(missing_ok=True)
     bt = source_dir / "build"
     if bt.exists():
@@ -113,7 +128,7 @@ def prepare_staging():
     STAGING_DIR.mkdir()
 
     # Copy all source files
-    for f in ["main.py", "app.py", "models.py", "ui_common.py", "ui_styles.py", "config.py"]:
+    for f in ["main.py", "app.py", "models.py", "ui_common.py", "ui_styles.py"]:
         src = ROOT / f
         if src.exists():
             shutil.copy2(src, STAGING_DIR / f)
@@ -135,14 +150,21 @@ def build_exe(source_dir, app_name):
     sep = os.pathsep
     nicegui_dir = str(Path(nicegui.__file__).parent)
 
-    # This is exactly what nicegui-pack generates:
-    cmd = ['pyinstaller'] if platform.system() == 'Windows' else ['python', '-m', 'PyInstaller']
+    # What nicegui-pack generates, run with this interpreter's PyInstaller,
+    # plus the imports hidden inside the Cython-compiled modules.
+    cmd = [sys.executable, "-m", "PyInstaller"]
     cmd.extend([
         "--name", app_name,
         "--noconfirm",
         "--onedir",
+        "--paths", str(source_dir),
         "--add-data", f"{nicegui_dir}{sep}nicegui",
+        "--exclude-module", "Cython",
     ])
+    for mod in HIDDEN_IMPORTS:
+        cmd.extend(["--hidden-import", mod])
+    for pkg in COLLECT_ALL:
+        cmd.extend(["--collect-all", pkg])
 
     # Add samples
     samples = source_dir / "samples"
@@ -182,6 +204,19 @@ def build_exe(source_dir, app_name):
     return local_dist if local_dist.exists() else ROOT / "dist" / app_name
 
 
+def selftest(app_dir, app_name):
+    """Run the packaged exe with --selftest: parses a sample and writes an
+    Excel and a PDF report, so missing bundled modules fail the build."""
+    exe = app_dir / (app_name + (".exe" if os.name == "nt" else ""))
+    print(f"[selftest] {exe} --selftest")
+    r = subprocess.run([str(exe), "--selftest"], capture_output=True, text=True, timeout=300)
+    print(r.stdout.strip())
+    if r.returncode != 0:
+        print(r.stderr.strip())
+        print("[selftest] ERROR: packaged app failed its self-test")
+        sys.exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build NDT Inspector")
     parser.add_argument("--skip-compile", action="store_true")
@@ -207,6 +242,8 @@ def main():
         app_dir = build_exe(staging, args.name)
         if STAGING_DIR.exists():
             shutil.rmtree(STAGING_DIR)
+
+    selftest(app_dir, args.name)
 
     total_mb = sum(f.stat().st_size for f in app_dir.rglob("*") if f.is_file()) / 1024 / 1024
     print(f"\n{'=' * 60}")

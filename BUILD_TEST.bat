@@ -19,14 +19,21 @@ if not exist ".venv" (
 
 call .venv\Scripts\activate.bat
 pip install -r requirements.txt pyinstaller --quiet
+if errorlevel 1 (
+    echo ERROR: Dependency install failed.
+    call deactivate
+    pause
+    exit /b 1
+)
 
 echo.
 python build.py --skip-compile --name "NDT Inspector"
+set BUILD_RC=%errorlevel%
 
 call deactivate
 
 echo.
-if exist "dist\NDT Inspector\NDT Inspector.exe" (
+if "%BUILD_RC%"=="0" if exist "dist\NDT Inspector\NDT Inspector.exe" (
     echo   TEST BUILD OK - launching...
     start "" "dist\NDT Inspector\NDT Inspector.exe"
 ) else (

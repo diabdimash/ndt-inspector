@@ -24,15 +24,22 @@ call .venv\Scripts\activate.bat
 
 echo [2/4] Installing dependencies...
 pip install -r requirements.txt -r requirements-build.txt --quiet
+if errorlevel 1 (
+    echo ERROR: Dependency install failed.
+    call deactivate
+    pause
+    exit /b 1
+)
 
-echo [3/4] Compiling + Packaging...
+echo [3/4] Compiling + Packaging + Self-test...
 echo.
 python build.py --name "NDT Inspector"
+set BUILD_RC=%errorlevel%
 
 call deactivate
 
 echo.
-if exist "dist\NDT Inspector\NDT Inspector.exe" (
+if "%BUILD_RC%"=="0" if exist "dist\NDT Inspector\NDT Inspector.exe" (
     echo   BUILD SUCCESSFUL
     echo   Output: dist\NDT Inspector\
 ) else (
