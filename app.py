@@ -15,6 +15,7 @@ from models import PageState
 from core.storage import list_sessions, migrate_json_sessions
 from views.sessions import sessions_view
 from views.inspector import inspector_view
+from views.updates import update_banner, check_now
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,12 @@ def create_page():
             ui.icon("assessment").style("font-size:28px;opacity:.85")
             ui.html('<span class="title">NDT Data Quality Inspector</span>')
             ui.html(f'<span class="ver">v{VERSION}</span>')
+            ui.element("div").style("flex:1")
+            check_btn = ui.button(icon="system_update").props("flat dense round").style(
+                "color:rgba(255,255,255,.8)").tooltip("Check for updates")
+
+        banner = update_banner()
+        check_btn.on_click(lambda: check_now(banner))
 
         body()
 
@@ -63,13 +70,16 @@ def run():
     is_frozen = getattr(sys, 'frozen', False)
 
     if is_frozen:
-        # Packaged exe — follow NiceGUI's official recommendation
+        # Packaged exe — follow NiceGUI's official recommendation.
+        # NDT_PORT pins the port (e.g. for a firewall rule); NDT_NO_BROWSER=1
+        # starts without opening a browser tab.
         from nicegui import native
+        import os
         ui.run(
             title=f"NDT Inspector v{VERSION}",
-            port=native.find_open_port(),
+            port=int(os.environ.get("NDT_PORT") or native.find_open_port()),
             reload=False,
-            show=True,
+            show=os.environ.get("NDT_NO_BROWSER") != "1",
             favicon="",
             storage_secret="ndt-inspector-v2",
         )

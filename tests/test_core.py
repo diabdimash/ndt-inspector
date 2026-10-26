@@ -84,8 +84,8 @@ def _br_grid():
 
 def test_fast_and_full_agree():
     grid, rl, cl = _br_grid()
-    full = calculate_cleanliness(grid, 25.4, 25.3, rl, cl)
-    fast = calculate_stats_fast(grid, 25.4, 25.3)
+    full = calculate_cleanliness(grid, 12.7, 12.65, rl, cl)
+    fast = calculate_stats_fast(grid, 12.7, 12.65)
     for f in ("total_cells", "valid_cells", "empty_or_zero", "negative_values",
               "above_threshold", "below_minimum", "below_min_real", "quality_pct",
               "below_80_nominal", "min_value", "max_value", "mean_value"):
@@ -96,19 +96,19 @@ def test_fast_and_full_agree():
 
 def test_percentages_derive_from_counts():
     grid, rl, cl = _br_grid()
-    s = calculate_stats_fast(grid, 25.4, 25.3)
+    s = calculate_stats_fast(grid, 12.7, 12.65)
     assert s.empty_or_zero_pct == round(s.empty_or_zero / s.total_cells * 100, 2)
     assert s.below_minimum_pct == round(22 / 150 * 100, 2)
-    assert s.upper_threshold_mm == 30.48
+    assert s.upper_threshold_mm == 15.24
 
 
 def test_confirmed_real_cells_count_as_valid():
     grid, rl, cl = _br_grid()
-    base = calculate_cleanliness(grid, 25.4, 25.3, rl, cl)
+    base = calculate_cleanliness(grid, 12.7, 12.65, rl, cl)
     real = {(c.row_idx, c.col_idx) for c in base.below_min_cells[:5]}
 
-    full = calculate_cleanliness(grid, 25.4, 25.3, rl, cl, confirmed_real=real)
-    fast = calculate_stats_fast(grid, 25.4, 25.3, confirmed_real=real)
+    full = calculate_cleanliness(grid, 12.7, 12.65, rl, cl, confirmed_real=real)
+    fast = calculate_stats_fast(grid, 12.7, 12.65, confirmed_real=real)
     for s in (full, fast):
         assert s.below_min_real == 5
         assert s.below_minimum == 17
@@ -123,7 +123,7 @@ def test_confirmed_real_cells_count_as_valid():
 
 def test_reviews_of_cells_above_threshold_are_ignored():
     grid, rl, cl = _br_grid()
-    s = calculate_stats_fast(grid, 25.4, 25.3, confirmed_real={(0, 0)})  # 25.32 ≥ min
+    s = calculate_stats_fast(grid, 12.7, 12.65, confirmed_real={(0, 0)})  # 12.66 ≥ min
     assert s.below_min_real == 0
 
 
@@ -143,14 +143,14 @@ def test_reopened_session_keeps_percentages_and_reviews():
     gf = parse_file(str(SAMPLES / "sample_BR_issues.csv"))
     sid = st.create_session("t")
     fa = models.FileAnalysis(filename=gf.filename, grid_file=gf, manufacturer="MR-6",
-                             pipe_type="Main Tube", joint_type="Slick",
-                             nominal_in=1.0, minimum_mm=25.3)
+                             pipe_type="Booster Line", joint_type="Standard",
+                             nominal_in=0.5, minimum_mm=12.65)
     fa.recalculate()
     fa.file_id = st.add_file(sid, gf.filename, gf.grid_data, gf.row_labels, gf.col_labels,
-                             gf.rows, gf.cols, 1.0, nominal_in=1.0, minimum_mm=25.3,
+                             gf.rows, gf.cols, 1.0, nominal_in=0.5, minimum_mm=12.65,
                              stats=models.stats_to_dict(fa.stats))
 
-    cell = calculate_cleanliness(gf.grid_data, 25.4, 25.3).below_min_cells[0]
+    cell = calculate_cleanliness(gf.grid_data, 12.7, 12.65).below_min_cells[0]
     st.upsert_cell_review(fa.file_id, cell.row_idx, cell.col_idx, "r", "c", cell.value, True)
     fa.recalculate_and_persist()
 

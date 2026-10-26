@@ -8,7 +8,7 @@ from nicegui import ui
 
 from core.cleanliness import status_for
 
-VERSION = "2.1"
+from version import __version__ as VERSION
 
 log = logging.getLogger(__name__)
 

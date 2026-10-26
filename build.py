@@ -18,8 +18,9 @@ from pathlib import Path
 
 import nicegui
 
+from version import __version__ as VERSION
+
 APP_NAME = "NDT Inspector"
-VERSION = "2.1"
 
 ROOT = Path(__file__).parent
 STAGING_DIR = ROOT / "_staging"
@@ -32,10 +33,12 @@ SOURCE_FILES_COMPILE = ["models.py"]
 # module the compiled code imports must be declared here.
 HIDDEN_IMPORTS = [
     "core.ascan", "core.cleanliness", "core.grid_parser", "core.presets", "core.storage",
-    "export.excel_export", "export.pdf_export", "models",
-    "bisect", "csv", "gzip", "json", "logging", "sqlite3", "tempfile", "threading", "uuid",
+    "core.updater", "core.update_config",
+    "export.excel_export", "export.pdf_export", "models", "version",
+    "bisect", "csv", "gzip", "hashlib", "json", "logging", "sqlite3", "ssl", "subprocess",
+    "tempfile", "threading", "urllib.request", "uuid", "zipfile",
 ]
-COLLECT_ALL = ["openpyxl", "reportlab", "et_xmlfile"]
+COLLECT_ALL = ["openpyxl", "reportlab", "et_xmlfile", "cryptography"]
 
 
 def clean():
@@ -128,7 +131,7 @@ def prepare_staging():
     STAGING_DIR.mkdir()
 
     # Copy all source files
-    for f in ["main.py", "app.py", "models.py", "ui_common.py", "ui_styles.py"]:
+    for f in ["main.py", "app.py", "models.py", "ui_common.py", "ui_styles.py", "version.py"]:
         src = ROOT / f
         if src.exists():
             shutil.copy2(src, STAGING_DIR / f)
@@ -223,6 +226,11 @@ def main():
     parser.add_argument("--name", default=APP_NAME)
     parser.add_argument("--no-clean", action="store_true")
     args = parser.parse_args()
+
+    from core.update_config import PUBLIC_KEY_B64
+    if not PUBLIC_KEY_B64:
+        print("WARNING: core/update_config.py has no PUBLIC_KEY_B64 -- this build will "
+              "report new versions but cannot install them. Run tools/make_signing_key.py.\n")
 
     print(f"{'=' * 60}")
     print(f"  NDT Inspector Build v{VERSION}")

@@ -1,0 +1,74 @@
+# Builds the Cython-protected app on a version tag and publishes ONLY the
+# compiled build to the public releases repo, where installed apps look
+# for updates. Source code never leaves this private repo.
+#
+# One-time setup (repo Settings → Secrets and variables → Actions):
+#   NDT_UPDATE_SIGNING_KEY  contents of the private key file made by
+#                           tools/make_signing_key.py
+#   RELEASES_REPO_TOKEN     fine-grained token with "Contents: read and write"
+#                           on diabdimash/ndt-inspector-releases only
+#
+# Release: bump version.py, commit, then
+#   git tag -a v2.2.0 -m "One-line summary shown in the app"
+#   git push origin main v2.2.0
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      RELEASES_REPO: diabdimash/ndt-inspector-releases
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-build.txt pytest
+
+      - name: Tag must match version.py
+        shell: bash
+        run: |
+          V=$(python -c "from version import __version__; print(__version__)")
+          if [ "v$V" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version.py ($V)"; exit 1
+          fi
+
+      - name: Tests
+        run: python -m pytest -q
+
+      - name: Build (Cython + PyInstaller + self-test)
+        run: python build.py --name "NDT Inspector"
+
+      - name: Package and sign
+        shell: bash
+        env:
+          NDT_UPDATE_SIGNING_KEY: ${{ secrets.NDT_UPDATE_SIGNING_KEY }}
+        run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          NOTES=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
+          python release.py --sign --notes "$NOTES"
+
+      - name: Publish to the releases repo
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.zip release/latest.json \
+            --repo "$RELEASES_REPO" \
+            --title "NDT Inspector $GITHUB_REF_NAME" \
+            --notes-file release/notes.md

@@ -11,10 +11,10 @@ def _file_with_review():
     gf = parse_file(str(SAMPLES / "sample_BR_issues.csv"))
     sid = st.create_session("exports")
     fa = models.FileAnalysis(filename=gf.filename, grid_file=gf, manufacturer="MR-6",
-                             pipe_type="Main Tube", joint_type="Slick",
-                             nominal_in=1.0, minimum_mm=25.3)
+                             pipe_type="Booster Line", joint_type="Standard",
+                             nominal_in=0.5, minimum_mm=12.65)
     fa.file_id = st.add_file(sid, gf.filename, gf.grid_data, gf.row_labels, gf.col_labels,
-                             gf.rows, gf.cols, 1.0, nominal_in=1.0, minimum_mm=25.3)
+                             gf.rows, gf.cols, 1.0, nominal_in=0.5, minimum_mm=12.65)
     fa.recalculate(detailed=True)
     c = fa.stats.below_min_cells[0]
     st.upsert_cell_review(fa.file_id, c.row_idx, c.col_idx, c.row_pos, c.col_pos, c.value, True)

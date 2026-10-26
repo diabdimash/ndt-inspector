@@ -38,15 +38,31 @@ def selftest() -> int:
         print(f"selftest: sample parse failed: {gf.error}")
         return 1
     fa = FileAnalysis(filename=gf.filename, grid_file=gf, manufacturer="MR-6",
-                      pipe_type="Main Tube", joint_type="Slick", nominal_in=1.0,
-                      minimum_mm=25.3)
+                      pipe_type="Booster Line", joint_type="Standard", nominal_in=0.5,
+                      minimum_mm=12.65)
     fa.stats = calculate_cleanliness(gf.grid_data, fa.nominal_mm, fa.minimum_mm,
                                      gf.row_labels, gf.col_labels)
     data = [fa.to_export_dict(include_cells=True)]
     with tempfile.TemporaryDirectory() as td:
         export_to_excel(data, Path(td) / "t.xlsx", session_name="selftest")
         export_to_pdf(data, Path(td) / "t.pdf", session_name="selftest <&>")
-    print(f"selftest OK: {gf.size_str} grid, quality {fa.stats.quality_pct}%")
+
+    # Update signatures: proves cryptography is bundled and working
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    from core import updater
+    key = Ed25519PrivateKey.generate()
+    priv = base64.b64encode(key.private_bytes(
+        serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+        serialization.NoEncryption())).decode()
+    pub = base64.b64encode(key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
+    signed = updater.sign_manifest({"version": "0.0.1"}, priv)
+    assert updater.verify_manifest(signed, pub)["version"] == "0.0.1"
+
+    from version import __version__
+    print(f"selftest OK: v{__version__}, {gf.size_str} grid, quality {fa.stats.quality_pct}%")
     return 0
 
 

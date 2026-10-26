@@ -11,3 +11,4 @@ _staging/
 config.json
 .pytest_cache/
 build.log
+release/

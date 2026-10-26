@@ -1,0 +1,102 @@
+"""
+Package a finished build as an update release.
+
+Run after build.py:
+  python release.py --sign --notes "Fixes X"          (CI does this on a v* tag)
+
+Writes into release/:
+  NDT-Inspector-<version>-win64.zip    the dist/NDT Inspector folder
+  latest.json                           signed manifest the app checks
+  notes.md                              release notes for the release page
+
+Signing key: the NDT_UPDATE_SIGNING_KEY environment variable (base64 raw
+Ed25519 private key, made by tools/make_signing_key.py).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from version import __version__ as VERSION
+
+ROOT = Path(__file__).parent
+DIST = ROOT / "dist" / "NDT Inspector"
+OUT = ROOT / "release"
+RELEASES_REPO = "diabdimash/ndt-inspector-releases"
+
+
+def zip_build(version: str) -> Path:
+    if not (DIST / "NDT Inspector.exe").exists():
+        sys.exit(f"No build found at {DIST}. Run build.py first.")
+    OUT.mkdir(exist_ok=True)
+    zip_path = OUT / f"NDT-Inspector-{version}-win64.zip"
+    zip_path.unlink(missing_ok=True)
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for f in sorted(DIST.rglob("*")):
+            if f.is_file():
+                zf.write(f, Path("NDT Inspector") / f.relative_to(DIST))
+    return zip_path
+
+
+def sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def main():
+    p = argparse.ArgumentParser(description="Package and sign an NDT Inspector release")
+    p.add_argument("--sign", action="store_true", help="sign latest.json (required for installable updates)")
+    p.add_argument("--notes", default="", help="release notes; the first line is shown in the app")
+    p.add_argument("--url-base", default=None,
+                   help="where the zip will be downloadable; default: the GitHub release of this version. "
+                        "Use '' for a zip next to latest.json (network share / local test)")
+    args = p.parse_args()
+
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    zip_path = zip_build(VERSION)
+
+    base = (f"https://github.com/{RELEASES_REPO}/releases/download/v{VERSION}/"
+            if args.url_base is None else args.url_base)
+    notes = args.notes.strip()
+    payload = {
+        "version": VERSION,
+        "url": base + zip_path.name,
+        "sha256": sha256_of(zip_path),
+        "size": zip_path.stat().st_size,
+        "notes": notes.splitlines()[0] if notes else "",
+        "published": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+    if args.sign:
+        key = os.environ.get("NDT_UPDATE_SIGNING_KEY", "").strip()
+        if not key:
+            sys.exit("--sign needs the NDT_UPDATE_SIGNING_KEY environment variable")
+        from core.updater import sign_manifest, verify_manifest
+        from core.update_config import PUBLIC_KEY_B64
+        manifest = sign_manifest(payload, key)
+        if not PUBLIC_KEY_B64:
+            sys.exit("core/update_config.py has no PUBLIC_KEY_B64; installed apps could not verify this")
+        verify_manifest(manifest, PUBLIC_KEY_B64)  # signing key matches the key built into the app
+    else:
+        print("WARNING: unsigned manifest -- installed apps will refuse to install it")
+        manifest = {"payload": payload, "signature": ""}
+
+    (OUT / "latest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    (OUT / "notes.md").write_text(notes or f"NDT Inspector {VERSION}", encoding="utf-8")
+    print(f"Release v{VERSION}: {zip_path.name} ({payload['size'] / 1024 / 1024:.1f} MB)")
+    print(f"  sha256 {payload['sha256']}")
+    print(f"  {OUT / 'latest.json'}")
+
+
+if __name__ == "__main__":
+    main()
