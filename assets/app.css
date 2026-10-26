@@ -99,6 +99,8 @@ body { font-size: 13px; line-height: 1.4; }
 .side-user { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+/* The routed screen area: children span the full width */
+.main > .nicegui-sub-pages { display: flex; flex-direction: column; align-items: stretch; gap: 0; width: 100%; flex: 1; }
 .topbar {
   min-height: 48px; display: flex; align-items: center; gap: 6px; padding: 6px 16px;
   border-bottom: 1px solid var(--border); flex-wrap: wrap;
@@ -200,7 +202,17 @@ kbd, .kbd {
 .chip.warning, .chip.warn { background: var(--warn-bg); color: var(--warn); }
 .chip.fail { background: var(--fail-bg); color: var(--fail); }
 .chip.info { background: var(--accent-soft); color: #1650c4; }
-.chip-row { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.chip-row { display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+/* State badges: one shape for every status in the app */
+.badge {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 11px;
+  font-size: 12px; font-weight: 500; white-space: nowrap; background: var(--hover); color: var(--text-2);
+}
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: 0 0 6px; }
+.badge.good { background: var(--good-bg); color: var(--good); }
+.badge.warning { background: var(--warn-bg); color: var(--warn); }
+.badge.fail { background: var(--fail-bg); color: var(--fail); }
+.badge.info { background: var(--accent-soft); color: #1650c4; }
 .bar { width: 56px; height: 6px; border-radius: 3px; background: #eeeeee; overflow: hidden; flex: 0 0 56px; }
 .bar > div { height: 100%; border-radius: 3px; }
 .bar.wide { width: 100%; flex: 1 1 auto; height: 4px; }
@@ -277,9 +289,11 @@ kbd, .kbd {
   position: fixed; left: calc(50% + 110px); bottom: 28px; transform: translateX(-50%); z-index: 50;
   display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; background: #fff;
   border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, .10); font-size: 13px; flex-wrap: wrap; max-width: calc(100% - 260px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .10); font-size: 13px; flex-wrap: nowrap; white-space: nowrap;
+  max-width: calc(100% - 260px); overflow-x: auto;
 }
 .selbar-count { font-weight: 500; margin-right: 8px; }
+.menu-form { padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 220px; }
 
 /* ── Empty states, cards, notes ─────────────────── */
 .empty {
@@ -342,6 +356,8 @@ kbd, .kbd {
 .props > .k { color: var(--muted); min-height: 30px; display: flex; align-items: center; }
 .props > .v { min-width: 0; display: flex; align-items: center; gap: 6px; min-height: 30px; flex-wrap: wrap; }
 .hero { display: flex; gap: 24px; align-items: baseline; flex-wrap: wrap; }
+.panel-metrics { margin: 16px 0 4px 42px; }
+.ascan-field { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 4px 0; }
 .hero-num { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
 .hero-lbl { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .comp { display: grid; grid-template-columns: 150px 1fr 110px; align-items: center; gap: 10px; padding: 3px 0; font-size: 13px; }
@@ -381,10 +397,11 @@ kbd, .kbd {
 .count-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* ── Review screen ──────────────────────────────── */
-.review { flex: none; display: flex; min-height: 0; height: calc(100vh - 49px); }
-.queue { flex: 0 0 240px; border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.review { flex: none; display: flex; min-height: 0; height: calc(100vh - 90px); }
+.queue { flex: 0 0 260px; border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
 .queue-head { padding: 12px 12px 10px; border-bottom: 1px solid var(--border); }
-.queue-progress { display: flex; font-size: 12px; margin-bottom: 6px; }
+.queue-progress { display: flex; font-size: 12px; margin: 8px 0 6px; }
+.queue-file { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-list { overflow-y: auto; flex: 1; min-height: 0; }
 .q-row {
   display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-bottom: 1px solid #f4f4f4;
@@ -397,8 +414,9 @@ kbd, .kbd {
 .q-row.done { color: var(--faint); }
 .dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px; background: var(--fail); }
 .q-row.done .dot { background: #c9c9c9; }
-.stage { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 28px 32px; background: var(--bg-subtle); overflow-y: auto; }
-.stage-inner { width: 100%; max-width: 920px; display: flex; flex-direction: column; gap: 16px; }
+.stage { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; padding: 28px 32px; background: var(--bg-subtle); overflow-y: auto; }
+/* Grows with the screen but keeps the waveform and buttons in view */
+.stage-inner { width: 100%; max-width: min(2000px, max(760px, calc((100vh - 360px) * 2.4))); margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .cell-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .cell-kicker { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .cell-title { margin: 0; font-size: 20px; font-weight: 600; }

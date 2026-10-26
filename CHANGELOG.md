@@ -8,23 +8,27 @@ the version in `version.py` and the release tag must match.
 A new look and a faster review. Data from 2.3 is used as it is.
 
 ### Screens
-- New layout: a sidebar (sessions, review queue, settings, recent sessions,
-  quit) and full-width screens instead of stacked cards and pop-ups.
-- Sessions are a table: model, files, average quality, pass/fail counts,
-  cells below minimum, last change. Search, sort, rename and delete from a
-  row menu.
-- A session shows a summary strip (files, average and lowest quality,
-  status counts, valid cells, below minimum) above the file table. The table
-  keeps every column (type, nominal, quality, status, total, valid, empty,
-  high, below minimum with confirmed-real count, min, max, minimum
-  threshold) and adds a bar showing what each file's cells are.
-- Selecting files shows an action bar: review, export, delete.
-- A file opens in a panel on the right: settings, cell composition, a wall
-  map of the grid, the A-scan file, problem cells, breakdown, and the review
-  history.
-- Review queue: one cell at a time with its waveform; **Real** / **Not real**
+- New layout: a sidebar (sessions, settings, recent sessions, quit) and
+  full-width screens instead of stacked cards and pop-ups. Every screen has
+  its own address, so the browser's Back / Forward buttons and reloading work.
+- Sessions are a table: model, files, average quality, status, last change.
+  Tick sessions to delete several at once; search, sort, rename from a row menu.
+- Each session has two tabs, **Files** and **Review**. Files shows a summary
+  (files, average and lowest quality, status, thinnest valid reading, cells
+  below the threshold) above the file table. The table keeps every column
+  (type, nominal, quality, status, total, valid, empty, high, < threshold with
+  the confirmed-real count, min, max, threshold) and adds a bar showing what
+  each file's cells are. "Min thres." is now **Threshold**.
+- Tick files to set their pipe type or threshold together, review, export or
+  delete them (the old Preset / Bulk Min toolbar is gone).
+- One status badge style everywhere (Good / Warning / Fail, Real / Not real).
+- A file opens in a panel on the right: key numbers, properties (with the
+  A-scan file), cell composition, a wall map of the grid, problem cells and
+  the review history.
+- Review: one cell at a time with its waveform; **Real** / **Not real**
   (or R / N) saves and moves to the next open cell; Undo (U); J / K to move.
-  The cursors start where the grid reading puts the back wall.
+  The cursors start where the grid reading puts the back wall. The waveform
+  grows with the screen; long cell lists stay fast.
 - Add files: files are checked before they are stored; a file whose name
   does not say its pipe type must be given one, unreadable files are listed
   and skipped.

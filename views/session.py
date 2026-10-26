@@ -1,4 +1,5 @@
-"""Session screen: summary, bulk settings and the file table."""
+"""Session screen: header with the Files / Review tabs, summary and the
+file table. Bulk changes (pipe type, threshold) act on selected rows."""
 
 import logging
 
@@ -34,11 +35,11 @@ _COLUMNS = [
     ("#", "", "c w-idx"), ("Filename", "filename", ""), ("Type", "pipe_type", ""),
     ("Nom", "nominal", "r"), ("Quality", "quality", ""), ("Status", "status", ""),
     ("Cells", "total", ""), ("Valid", "valid", "r"), ("Empty", "empty", "r"),
-    ("High", "above", "r"), ("<Min", "below_min", "r"), ("Min", "min_val", "r"),
-    ("Max", "max_val", "r"), ("Min thres.", "min_thres", "r"),
+    ("High", "above", "r"), ("< Threshold", "below_min", "r"), ("Min", "min_val", "r"),
+    ("Max", "max_val", "r"), ("Threshold", "min_thres", "r"),
 ]
-_LEGEND = [("k-valid", "Valid"), ("k-real", "Real < min"), ("k-empty", "Empty"),
-           ("k-neg", "Negative"), ("k-high", "High"), ("k-min", "Below min")]
+_LEGEND = [("k-valid", "Valid"), ("k-real", "Real < threshold"), ("k-empty", "Empty"),
+           ("k-neg", "Negative"), ("k-high", "High"), ("k-min", "< Threshold")]
 
 
 def _pct(part: int, total: int) -> str:
@@ -62,7 +63,7 @@ def cell_stack(fa: FileAnalysis):
     parts = [("k-valid", s.valid_cells - s.below_min_real), ("k-real", s.below_min_real),
              ("k-empty", s.empty_or_zero), ("k-neg", s.negative_values),
              ("k-high", s.above_threshold), ("k-min", s.below_minimum)]
-    with div("stack").tooltip(", ".join(f"{n:,} {lbl.lower()}" for (cls, n), (_, lbl)
+    with div("stack").tooltip(", ".join(f"{n:,} {lbl.lower()}" for (_cls, n), (_, lbl)
                                         in zip(parts, _LEGEND, strict=True) if n)):
         for cls, n in parts:
             if n:
@@ -76,49 +77,14 @@ def _two(n: int, total: int, extra: str = "", kind: str = ""):
         span(_pct(n, total) + extra).tag = "small"
 
 
-def session_view(state: PageState) -> None:
-    if not state.session_id:
-        with div("empty"):
-            ui.icon("folder_open")
-            div("empty-title", text="No session open")
-            button("Go to sessions", lambda: state.go("sessions"), kind="primary")
-        return
-
-    _header(state)
-
-    @ui.refreshable
-    def summary():
-        _summary(state)
-
-    summary()
-
-    if not state.files:
-        with div("empty"):
-            ui.icon("upload_file")
-            div("empty-title", text="No files in this session yet")
-            div(text="Add CSV or Excel thickness grids to score them.")
-            button("Add files", lambda: state.go("upload"), kind="primary", icon="add")
-        return
-
-    @ui.refreshable
-    def table():
-        _table(state, table, summary, selbar, hint)
-
-    @ui.refreshable
-    def selbar():
-        _selection_bar(state, table, selbar, hint)
-
-    hint = _toolbar(state)
-    table()
-    div("footnote", text="Min, Max and thresholds in mm. Quality = valid cells ÷ all cells; "
-                         "good ≥ 90%, warning ≥ 80%. High = above 120% of nominal. "
-                         "Below-min cells confirmed real on the A-scan count as valid.")
-    selbar()
+def open_count(state: PageState) -> int:
+    """Cells below their file's threshold that are not confirmed real."""
+    return sum(f.stats.below_minimum for f in state.files if f.stats and f.minimum_mm > 0)
 
 
-# ── Header ───────────────────────────────────────────────────────────────────
+# ── Header with tabs (shared by the Files and Review screens) ───────────────
 
-def _header(state: PageState) -> None:
+def session_header(state: PageState, tab: str) -> None:
     with div("topbar"):
         span("Sessions", "crumb").on("click", lambda: state.go("sessions"))
         span("/", "crumb-sep")
@@ -131,6 +97,7 @@ def _header(state: PageState) -> None:
                 name.value = state.session_name
             elif new != state.session_name and session_service.rename(state.session_id, new):
                 state.session_name = new
+                state.refresh_nav()
         name.on("blur", lambda _: _save_name())
         name.on("keydown.enter", lambda _: _save_name())
 
@@ -140,14 +107,14 @@ def _header(state: PageState) -> None:
                                 value=state.manufacturer), "w-sm").props('aria-label="Model"')
         if state.manufacturer not in state.presets:
             notify(f'Model "{state.manufacturer}" is no longer in Settings › Models. '
-                   "Pick another model or add it back before applying presets.", "warning")
+                   "Pick another model or add it back before setting pipe types.", "warning")
 
         def _model(e):
             state.manufacturer = e.value
             session_service.set_model(state.session_id, e.value)
         model.on_value_change(_model)
         div("vsep")
-        xl = button("Excel", lambda: _excel_dialog(state, state.sorted_files()), icon="download")
+        xl = button("Excel", lambda: excel_dialog(state, state.sorted_files()), icon="download")
         xl.props('aria-label="Export Excel report"')
 
         async def _pdf():
@@ -165,8 +132,27 @@ def _header(state: PageState) -> None:
         pdf = button("PDF", _pdf, icon="download")
         button("Add files", lambda: state.go("upload"), kind="primary", icon="add")
 
+    @ui.refreshable
+    def tabs():
+        with div("tabs", "flush").props('role="tablist"'):
+            for key, label, count, kind in [("files", "Files", len(state.files), ""),
+                                            ("review", "Review", open_count(state), "fail")]:
+                def _go(k=key):
+                    if k != tab:
+                        state.go("session" if k == "files" else "review")
+                with div("tab" + (" active" if key == tab else "")).props(
+                        f'role="tab" aria-selected="{str(key == tab).lower()}"').on("click", _go).mark(
+                        marker("session-tab", key)):
+                    ui.icon("description" if key == "files" else "monitor_heart")
+                    span(label)
+                    if count:
+                        chip(str(count), kind)
 
-def _excel_dialog(state: PageState, files: list[FileAnalysis]) -> None:
+    tabs()
+    state.header_refresh = tabs.refresh
+
+
+def excel_dialog(state: PageState, files: list[FileAnalysis]) -> None:
     if not files:
         notify("No files", "warning")
         return
@@ -192,6 +178,46 @@ def _excel_dialog(state: PageState, files: list[FileAnalysis]) -> None:
     dlg.open()
 
 
+# ── Files screen ─────────────────────────────────────────────────────────────
+
+def session_view(state: PageState) -> None:
+    session_header(state, "files")
+
+    @ui.refreshable
+    def summary():
+        _summary(state)
+
+    summary()
+
+    if not state.files:
+        with div("empty"):
+            ui.icon("upload_file")
+            div("empty-title", text="No files in this session yet")
+            div(text="Add CSV or Excel thickness grids to score them.")
+            button("Add files", lambda: state.go("upload"), kind="primary", icon="add")
+        return
+
+    @ui.refreshable
+    def table():
+        _table(state, table, summary, selbar)
+
+    @ui.refreshable
+    def selbar():
+        _selection_bar(state, table, selbar)
+
+    with div("toolbar"):
+        span("All files", "text-weight-medium")
+        span(f"· {len(state.files)}", "muted")
+        span("Select rows to set their pipe type or threshold", "tb-hint")
+        div("spacer")
+        legend()
+    table()
+    div("footnote", text="Min, Max and Threshold in mm. Quality = valid cells ÷ all cells; "
+                         "good ≥ 90%, warning ≥ 80%. High = above 120% of nominal. "
+                         "Cells below the threshold that are confirmed real on the A-scan count as valid.")
+    selbar()
+
+
 # ── Summary ──────────────────────────────────────────────────────────────────
 
 def _stat(label: str, value: str, sub: str = "", value_cls: str = ""):
@@ -215,86 +241,31 @@ def _summary(state: PageState) -> None:
         with div("stat"):
             div("stat-label", text="Status")
             with div("chip-row"):
-                chip(f"{s.good} good", "good")
-                chip(f"{s.warning} warning", "warning")
-                chip(f"{s.fail} fail", "fail")
-        _stat("Valid cells", f"{s.valid:,}", f"{s.valid_pct:.1f}% of all cells")
-        _stat("Below minimum", f"{s.below_min:,}", f"{s.below_min_real:,} confirmed real",
-              "c-fail" if s.below_min else "")
-
-
-# ── Bulk toolbar ─────────────────────────────────────────────────────────────
-
-def _toolbar(state: PageState):
-    with div("toolbar"):
-        span("Preset", "tb-label")
-        pipe_types = preset_service.get_pipe_types()
-        pt = field(ui.select(pipe_types, value=pipe_types[0]), "w-md").props('aria-label="Pipe type"')
-        pt.mark("preset-pipe")
-        jt = field(ui.select(preset_service.get_joint_types(pipe_types[0]), value="Slick"),
-                   "w-sm").props('aria-label="Joint type"')
-
-        def _pt(e):
-            jts = preset_service.get_joint_types(e.value)
-            jt.options = jts
-            jt.value = jts[0]
-            jt.set_visibility(len(jts) > 1)
-        pt.on_value_change(_pt)
-
-        async def _apply():
-            targets = state.targets()
-            if state.manufacturer not in state.presets:
-                notify(f'Model "{state.manufacturer}" has no presets; pick a model first', "warning")
-                return
-            args = (state.presets, state.manufacturer, pt.value, jt.value)
-            try:
-                if await exclusive(state, apply_btn, lambda: file_service.apply_preset(targets, *args)):
-                    notify(f"Applied {pt.value} to {len(targets)} file{'s' if len(targets) != 1 else ''}")
-            except Exception as ex:
-                log.exception("Apply preset failed")
-                notify(f"Apply failed: {ex}", "negative")
-            state.redraw()
-        apply_btn = button("Apply", _apply).mark("apply-preset")
-        div("vsep")
-        span("Minimum (mm)", "tb-label")
-        min_inp = field(ui.number(value=None, min=0, step=0.1, format="%.2f"), "w-xs", "num-right")
-        min_inp.props('aria-label="Minimum wall thickness in mm"').mark("bulk-min")
-
-        async def _set_min():
-            targets = state.targets()
-            if min_inp.value is None:
-                notify("Enter a minimum first (0 removes it)", "warning")
-                return
-            val = float(min_inp.value)
-            try:
-                if await exclusive(state, set_btn, lambda: file_service.set_minimum(targets, val)):
-                    notify(f"Minimum set to {val:g} mm for {len(targets)} file{'s' if len(targets) != 1 else ''}")
-            except Exception as ex:
-                log.exception("Setting minimum failed")
-                notify(f"Setting minimum failed: {ex}", "negative")
-            state.redraw()
-        set_btn = button("Set", _set_min).mark("set-min")
-
-        @ui.refreshable
-        def hint():
-            n = state.sel_count
-            span(f"Applies to the {n} selected file{'s' if n != 1 else ''}" if n
-                 else f"Applies to all {len(state.files)} files", "tb-hint")
-        hint()
-        div("spacer")
-        legend()
-    return hint
+                for n, kind in [(s.good, "good"), (s.warning, "warning"), (s.fail, "fail")]:
+                    if n:
+                        status_chip(kind, n)
+        thinnest = min(((f.stats.min_value, f.filename) for f in state.files
+                        if f.stats and f.stats.min_value is not None), default=None)
+        _stat("Thinnest valid reading", f"{thinnest[0]:.2f} mm" if thinnest else "—",
+              thinnest[1] if thinnest else "")
+        with div("stat"):
+            div("stat-label", text="Below threshold")
+            div("stat-value", "c-fail" if s.below_min else "", text=f"{s.below_min:,} open")
+            with div("stat-sub"):
+                span(f"{s.below_min_real:,} confirmed real")
+                if s.below_min:
+                    span(" · ")
+                    span("Review", "link").on("click", lambda: state.go("review")).mark("summary-review")
 
 
 # ── Table ────────────────────────────────────────────────────────────────────
 
-def _table(state: PageState, table, summary, selbar, hint) -> None:
+def _table(state: PageState, table, summary, selbar) -> None:
     files = state.sorted_files()
 
     def _changed():
         table.refresh()
         selbar.refresh()
-        hint.refresh()
 
     with div("tbl-wrap"), ui.element("table").classes("tbl files"):
         with ui.element("thead"), ui.element("tr"):
@@ -315,7 +286,7 @@ def _table(state: PageState, table, summary, selbar, hint) -> None:
                     def _sort(k=key):
                         state.sort_by(k)
                         table.refresh()
-                    cell.on("click", _sort)
+                    cell.on("click", _sort).mark(marker("sort", key))
             th("", "w-act")
         with ui.element("tbody"):
             for idx, fa in enumerate(files):
@@ -370,7 +341,7 @@ def _row(state: PageState, fa: FileAnalysis, idx: int, changed, summary) -> None
             with ui.element("td").classes("r"):
                 inp = field(ui.number(value=fa.minimum_mm if fa.minimum_mm > 0 else None,
                                       placeholder="—", min=0), "inline", "w-xs", "num-right")
-                inp.props(f'aria-label="Minimum threshold for {fa.filename}"').mark(marker("min", fa.filename))
+                inp.props(f'aria-label="Threshold for {fa.filename}"').mark(marker("min", fa.filename))
 
                 async def _commit():
                     val = float(inp.value or 0.0)
@@ -382,6 +353,7 @@ def _row(state: PageState, fa: FileAnalysis, idx: int, changed, summary) -> None
                     if not inp.is_deleted:   # the view may have changed meanwhile
                         row.refresh()
                         summary.refresh()
+                        state.redraw_header()
                 inp.on("blur", lambda _: _commit())
                 inp.on("keydown.enter", lambda _: _commit())
             with ui.element("td").classes("w-act"):
@@ -391,41 +363,100 @@ def _row(state: PageState, fa: FileAnalysis, idx: int, changed, summary) -> None
     row()
 
 
-# ── Selection bar ────────────────────────────────────────────────────────────
+# ── Selection bar: bulk changes act on the selected rows ────────────────────
 
-def _selection_bar(state: PageState, table, selbar, hint) -> None:
+def _pipe_choices() -> list[tuple[str, str, str]]:
+    out = []
+    for pt in preset_service.get_pipe_types():
+        joints = preset_service.get_joint_types(pt)
+        for jt in joints:
+            out.append((pt, jt, f"{pt} · {jt}" if len(joints) > 1 else pt))
+    return out
+
+
+def _selection_bar(state: PageState, table, selbar) -> None:
     sel = state.sel_files
     if not sel:
         return
+    n = len(sel)
+    files_txt = f"{n} file{'s' if n != 1 else ''}"
 
     def _clear():
         for f in state.files:
             f.selected = False
         table.refresh()
         selbar.refresh()
-        hint.refresh()
 
     def _delete():
         file_service.delete(sel)
         ids = {id(f) for f in sel}
         state.files = [f for f in state.files if id(f) not in ids]
-        notify(f"Deleted {len(sel)} file{'s' if len(sel) != 1 else ''}")
+        notify(f"Deleted {files_txt}")
+        state.redraw()
+
+    async def _set_pipe(pt: str, jt: str):
+        if state.manufacturer not in state.presets:
+            notify(f'Model "{state.manufacturer}" has no presets; pick a model first', "warning")
+            return
+        args = (state.presets, state.manufacturer, pt, jt)
+        try:
+            if await exclusive(state, None, lambda: file_service.apply_preset(sel, *args)):
+                notify(f"{files_txt} set to {pt}")
+        except Exception as ex:
+            log.exception("Setting the pipe type failed")
+            notify(f"Could not set the pipe type: {ex}", "negative")
+        state.redraw()
+
+    async def _set_threshold(value: float | None):
+        try:
+            if await exclusive(state, None, lambda: file_service.set_minimum(sel, value)):
+                notify(f"Threshold {'set to ' + format(value, 'g') + ' mm' if value else 'removed'} "
+                       f"for {files_txt}")
+        except Exception as ex:
+            log.exception("Setting the threshold failed")
+            notify(f"Could not set the threshold: {ex}", "negative")
         state.redraw()
 
     with div("selbar").props('role="toolbar" aria-label="Selection actions"'):
-        span(f"{len(sel)} selected", "selbar-count")
+        span(f"{n} selected", "selbar-count")
+        with button("Pipe type", kind="ghost", icon="category").mark("bulk-pipe"), ui.menu():
+            for pt, jt, label in _pipe_choices():
+                ui.menu_item(label, lambda pt=pt, jt=jt: _set_pipe(pt, jt)).mark(
+                    marker("bulk-pipe", preset_service.PIPE_TYPE_CODES.get(pt, pt), jt))
+        with button("Threshold", kind="ghost", icon="straighten").mark("bulk-threshold"), \
+                ui.menu() as menu, div("menu-form"):
+            span("Threshold for " + files_txt, "muted")
+            current = {f.minimum_mm for f in sel}
+            value = field(ui.number(value=current.pop() if len(current) == 1 and sel[0].minimum_mm > 0
+                                    else None, min=0, step=0.01, suffix="mm"),
+                          "w-sm", "num-right").mark("bulk-threshold-value")
+
+            async def _apply():
+                if value.value is None:
+                    notify("Enter a threshold in mm", "warning")
+                    return
+                menu.close()
+                await _set_threshold(float(value.value))
+            with div("chip-row"):
+                button("Set", _apply, kind="primary").mark("bulk-threshold-set")
+
+                async def _remove():
+                    menu.close()
+                    await _set_threshold(None)
+                button("Remove", _remove, kind="ghost")
         to_review = [f for f in sel if f.stats and f.stats.below_minimum]
         if to_review:
-            n = sum(f.stats.below_minimum for f in to_review if f.stats)
+            cells = sum(f.stats.below_minimum for f in to_review if f.stats)
 
             def _review():
                 state.review_file_id = to_review[0].file_id
                 state.go("review")
-            button(f"Review {n} below-min cell{'s' if n != 1 else ''}", _review, kind="ghost")
-        button("Export", lambda: _excel_dialog(state, [f for f in state.sorted_files() if f.selected]),
-               kind="ghost")
+            button(f"Review {cells} cell{'s' if cells != 1 else ''}", _review, kind="ghost", icon="monitor_heart")
+        button("Export", lambda: excel_dialog(state, [f for f in state.sorted_files() if f.selected]),
+               kind="ghost", icon="download")
         button("Delete", lambda: confirm(
             state.dialog_host, "Delete files",
-            f"Permanently delete {len(sel)} selected file{'s' if len(sel) != 1 else ''} and their reviews?",
-            "Delete", _delete), kind="ghost danger")
+            f"Permanently delete {files_txt} and their reviews?", "Delete", _delete),
+            kind="ghost danger", icon="delete_outline")
         button(icon="close", kind="icon ghost", on_click=_clear, tooltip="Clear selection")
+

@@ -154,7 +154,7 @@ function upd(){
   bt.textContent=th.toFixed(2)+" mm";
   if(c.MIN>0){var mx=m2x(Math.min(fM,bM)+c.MIN);
     if(mx>=c.PL&&mx<=c.PL+c.PW){set(ml,"x1",mx);set(ml,"x2",mx);set(mt,"x",mx+4);
-      mt.textContent="Min "+c.MIN;set(ml,"visibility","visible");set(mt,"visibility","visible");}
+      mt.textContent="Threshold "+c.MIN;set(ml,"visibility","visible");set(mt,"visibility","visible");}
     else{set(ml,"visibility","hidden");set(mt,"visibility","hidden");}}
   if(fv){fv.textContent=fM.toFixed(2);bv.textContent=bM.toFixed(2);tv.textContent=th.toFixed(3);}
   svg.dataset.frontNs=mm2ns(fM).toFixed(2);svg.dataset.backNs=mm2ns(bM).toFixed(2);

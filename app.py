@@ -77,11 +77,8 @@ def run():
     lifecycle.install(port, auto_stop=auto_stop, require_key=require_key,
                       open_browser=open_browser)
 
-    @ui.page("/")
-    def index():
-        create_page()
-
     ui.run(
+        root=create_page,   # serves every address; ui.sub_pages picks the screen
         title=f"NDT Inspector v{VERSION}",
         host="127.0.0.1",   # only this PC can reach the app
         port=port,

@@ -60,11 +60,23 @@ def span(text: str, *classes: str) -> ui.label:
 
 
 def chip(text: str, kind: str = "") -> ui.label:
+    """A plain tag (model, pipe code, counts)."""
     return span(text, "chip", kind)
 
 
-def status_chip(status: str) -> ui.label:
-    return chip(STATUS_LABELS.get(status, status.title()), status)
+def badge(text: str, kind: str = "") -> ui.label:
+    """A state badge: pill with a coloured dot. kind: good, warning, fail or ""."""
+    return span(text, "badge", kind)
+
+
+def status_chip(status: str, count: int | None = None) -> ui.label:
+    """The one way a Good / Warning / Fail status is shown."""
+    label = STATUS_LABELS.get(status, status.title())
+    return badge(f"{count} {label}" if count is not None else label, status)
+
+
+def decision_badge(is_real: bool) -> ui.label:
+    return badge("Real" if is_real else "Not real", "good" if is_real else "fail")
 
 
 def bar(pct: float, kind: str, *classes: str):

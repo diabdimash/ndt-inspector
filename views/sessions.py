@@ -19,12 +19,13 @@ from ui_common import (
     notify,
     quality_bar,
     span,
+    status_chip,
 )
 from views.state import PageState
 
 _SORTS = {"updated": "Last updated", "created": "Newest first", "name": "Name", "files": "Most files"}
 _COLUMNS = [("Name", ""), ("Model", ""), ("Files", "r"), ("Avg quality", ""), ("Status", ""),
-            ("Below min", "r"), ("Updated", ""), ("Created", ""), ("", "w-act")]
+            ("Updated", ""), ("Created", ""), ("", "w-act")]
 
 
 def _default_name() -> str:
@@ -56,8 +57,7 @@ def new_session_dialog(state: PageState) -> None:
             def _create():
                 sid = session_service.create(name.value or _default_name(), model.value)
                 dlg.close()
-                state.open_session(sid)
-                state.go("session")
+                ui.navigate.to(f"/session/{sid}")
             button("Create", _create, kind="primary")
     dlg.open()
 
@@ -82,14 +82,37 @@ def rename_dialog(state: PageState, session_id: str, current: str) -> None:
     dlg.open()
 
 
+def _delete_sessions(state: PageState, rows: list) -> None:
+    def _go():
+        for r in rows:
+            session_service.delete(r.id)
+            if r.id == state.session_id:
+                state.close_session()
+        notify(f"Deleted {len(rows)} session{'s' if len(rows) != 1 else ''}", "info")
+        state.redraw()
+    names = f'"{rows[0].display_name}"' if len(rows) == 1 else f"{len(rows)} sessions"
+    files = sum(r.file_count for r in rows)
+    confirm(state.dialog_host, "Delete session" + ("s" if len(rows) != 1 else ""),
+            f"Permanently delete {names}, {files} file{'s' if files != 1 else ''} and their reviews?",
+            "Delete", _go)
+
+
 def sessions_view(state: PageState) -> None:
     rows = session_service.list_sessions()
     query = {"text": "", "sort": "updated"}
+    selected: set[str] = set()
 
     with div("topbar"):
         ui.icon("folder_open").classes("muted")
         div("h1", text="Sessions")
         div("spacer")
+        if rows:
+            with button("Sort", kind="ghost", icon="swap_vert"), ui.menu():
+                for key, label in _SORTS.items():
+                    def _sort(k=key):
+                        query["sort"] = k
+                        table.refresh()
+                    ui.menu_item(label, _sort).mark(marker("sort", key))
         button("New session", lambda: new_session_dialog(state), kind="primary", icon="add")
 
     if not rows:
@@ -102,14 +125,12 @@ def sessions_view(state: PageState) -> None:
 
     with div("toolbar"):
         span("All sessions", "text-weight-medium")
-        count_label = span(str(len(rows)), "muted")
+        count_label = span(f"· {len(rows)}", "muted")
         div("spacer")
         search = field(ui.input(placeholder="Search sessions"), "w-lg").props(
             'clearable aria-label="Search sessions"').mark("session-search")
-        sort = field(ui.select(_SORTS, value="updated"), "w-md").props('aria-label="Sort sessions"')
 
-    @ui.refreshable
-    def table():
+    def _shown():
         term = query["text"].strip().lower()
         shown = [r for r in rows if not term or term in r.display_name.lower()
                  or term in r.manufacturer.lower()]
@@ -117,42 +138,73 @@ def sessions_view(state: PageState) -> None:
             "updated": lambda r: r.updated_at, "created": lambda r: r.created_at,
             "name": lambda r: r.display_name.lower(), "files": lambda r: r.file_count,
         }[query["sort"]]
-        shown.sort(key=key, reverse=query["sort"] != "name")
-        count_label.text = f"{len(shown)} of {len(rows)}" if term else str(len(rows))
+        return sorted(shown, key=key, reverse=query["sort"] != "name")
+
+    @ui.refreshable
+    def table():
+        shown = _shown()
+        term = query["text"].strip()
+        count_label.text = f"· {len(shown)} of {len(rows)}" if term else f"· {len(rows)}"
         if not shown:
             div("empty", text="No sessions match your search.")
             return
         with div("tbl-wrap"), ui.element("table").classes("tbl sessions"):
             with ui.element("thead"), ui.element("tr"):
+                with th("", "w-check"):
+                    def _all(e):
+                        selected.clear()
+                        if e.value:
+                            selected.update(r.id for r in shown)
+                        table.refresh()
+                        selbar.refresh()
+                    ui.checkbox(value=bool(shown) and all(r.id in selected for r in shown),
+                                on_change=_all).props('dense aria-label="Select all sessions"')
                 for h, cls in _COLUMNS:
                     th(h, cls)
             with ui.element("tbody"):
                 for r in shown:
-                    _session_row(state, r)
+                    _session_row(state, r, selected, table, selbar)
+                with ui.element("tr"), ui.element("td").props(f"colspan={len(_COLUMNS) + 1}"):
+                    button("New session", lambda: new_session_dialog(state), kind="ghost", icon="add")
+
+    @ui.refreshable
+    def selbar():
+        chosen = [r for r in rows if r.id in selected]
+        if not chosen:
+            return
+        with div("selbar").props('role="toolbar" aria-label="Selection actions"'):
+            span(f"{len(chosen)} selected", "selbar-count")
+            button("Delete", lambda: _delete_sessions(state, chosen), kind="ghost danger").mark("delete-selected")
+
+            def _clear():
+                selected.clear()
+                table.refresh()
+                selbar.refresh()
+            button(icon="close", kind="icon ghost", on_click=_clear, tooltip="Clear selection")
 
     search.on_value_change(lambda e: (query.update(text=e.value or ""), table.refresh()))
-    sort.on_value_change(lambda e: (query.update(sort=e.value or "updated"), table.refresh()))
     table()
     total_files = sum(r.file_count for r in rows)
     div("footnote", text=f"{len(rows)} sessions · {total_files} files · Data: {system.data_dir()}")
+    selbar()
 
 
-def _session_row(state: PageState, r: session_service.SessionRow) -> None:
+def _session_row(state: PageState, r: session_service.SessionRow, selected: set, table, selbar) -> None:
     def _open():
-        if state.open_session(r.id):
-            state.go("session")
+        ui.navigate.to(f"/session/{r.id}")
+
+    def _toggle(e):
+        if e.value:
+            selected.add(r.id)
         else:
-            notify("This session no longer exists", "warning")
-            state.redraw()
+            selected.discard(r.id)
+        table.refresh()
+        selbar.refresh()
 
-    def _delete():
-        session_service.delete(r.id)
-        if r.id == state.session_id:
-            state.close_session()
-        notify(f'Deleted "{r.display_name}"', "info")
-        state.redraw()
-
-    with ui.element("tr").classes("picked" if r.id == state.session_id else ""):
+    with ui.element("tr").classes("picked" if r.id in selected else ""):
+        with ui.element("td").classes("w-check"):
+            ui.checkbox(value=r.id in selected, on_change=_toggle).props(
+                f'dense aria-label="Select {r.display_name}"')
         with ui.element("td"):
             with div("qbar", "cell-name").on("click", _open).mark(marker("session", r.display_name)):
                 div("avatar-sq", text=(r.display_name[:1] or "S").upper())
@@ -171,11 +223,9 @@ def _session_row(state: PageState, r: session_service.SessionRow) -> None:
                 with div("chip-row"):
                     for n, kind in [(r.good, "good"), (r.warning, "warning"), (r.fail, "fail")]:
                         if n:
-                            chip(f"{n} {kind}", kind)
+                            status_chip(kind, n)
             else:
                 span("—", "faint")
-        with ui.element("td").classes("r"):
-            span(str(r.below_min), "c-fail" if r.below_min else "faint")
         with ui.element("td"):
             span(fmt_when(r.updated_at), "muted")
         with ui.element("td"):
@@ -185,7 +235,5 @@ def _session_row(state: PageState, r: session_service.SessionRow) -> None:
                 ui.menu_item("Open", _open)
                 ui.menu_item("Rename…", lambda: rename_dialog(state, r.id, r.display_name)).mark(
                     marker("rename", r.display_name))
-                ui.menu_item("Delete…", lambda: confirm(
-                    state.dialog_host, "Delete session",
-                    f'Permanently delete "{r.display_name}", its {r.file_count} files and their reviews?',
-                    "Delete", _delete)).mark(marker("delete", r.display_name))
+                ui.menu_item("Delete…", lambda: _delete_sessions(state, [r])).mark(
+                    marker("delete", r.display_name))

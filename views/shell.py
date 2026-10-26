@@ -1,69 +1,60 @@
-"""The page frame: sidebar navigation and the area the screens draw into."""
+"""The page frame: sidebar navigation and the routed screen area.
 
-from nicegui import ui
+Every screen has its own address (``/session/<id>/review`` …), so the
+browser's back and forward buttons and reloading a page all work.
+"""
+
+from nicegui import context, ui
+from nicegui.page_arguments import PageArguments
 
 from services import sessions as session_service
 from services import system
-from ui_common import button, chip, div, initials, marker, notify, span
+from ui_common import button, div, initials, marker, span
 from version import __version__ as VERSION
 from views import review, session, sessions, settings, upload
 from views.lifecycle import quit_button
 from views.state import PageState
 from views.updates import check_now, update_banner
 
-_SCREENS = {
-    "sessions": sessions.sessions_view,
-    "session": session.session_view,
-    "upload": upload.upload_view,
-    "review": review.review_view,
-    "settings": settings.settings_view,
-}
 
-
-def _nav_item(label: str, icon: str, active: bool, on_click, badge: str | None = None):
-    with div("nav-item" + (" active" if active else "")).on("click", on_click).mark(marker("nav", label)) as item:
+def _nav_item(label: str, icon: str, active: bool, on_click):
+    with div("nav-item" + (" active" if active else "")).on("click", on_click).mark(marker("nav", label)):
         ui.icon(icon)
         span(label, "nav-label")
-        if badge:
-            chip(badge, "fail")
-    return item
 
 
-def _session_avatar(name: str):
-    div("avatar-sq", text=(name[:1] or "S").upper())
+def _missing_session(state: PageState) -> None:
+    with div("empty"):
+        ui.icon("folder_off")
+        div("empty-title", text="This session no longer exists")
+        button("Go to sessions", lambda: state.go("sessions"), kind="primary")
 
 
 def build(state: PageState) -> None:
+    current = {"path": context.client.sub_pages_router.current_path.split("?")[0]}
+
     @ui.refreshable
     def sidebar():
-        v = state.view
+        path = current["path"]
         with div("brand"):
             div("brand-mark", text="N")
             span("NDT Inspector", "brand-name")
             span(f"v{VERSION}", "brand-ver")
 
         div("nav-section", text="Workspace")
-        _nav_item("Sessions", "folder_open", v == "sessions", lambda: state.go("sessions"))
-        if state.session_id:
-            open_cells = sum(f.stats.below_minimum for f in state.files if f.stats)
-            _nav_item("Review queue", "monitor_heart", v == "review", lambda: state.go("review"),
-                      badge=str(open_cells) if open_cells else None)
-        _nav_item("Settings", "settings", v == "settings", lambda: state.go("settings"))
+        _nav_item("Sessions", "folder_open", path in ("", "/"), lambda: state.go("sessions"))
+        _nav_item("Settings", "settings", path.startswith("/settings"), lambda: state.go("settings"))
 
-        recent = session_service.list_sessions()[:6]
+        recent = session_service.list_sessions()[:8]
         if recent:
             div("nav-section", text="Recent sessions")
             for row in recent:
                 def _open(sid=row.id):
-                    if state.open_session(sid):
-                        state.go("session")
-                    else:
-                        notify("This session no longer exists", "warning")
-                        state.redraw()
-                active = row.id == state.session_id and v in ("session", "upload")
+                    ui.navigate.to(f"/session/{sid}")
+                active = path.startswith(f"/session/{row.id}")
                 with div("nav-item" + (" active" if active else "")).on("click", _open).mark(
                         marker("recent", row.display_name)):
-                    _session_avatar(row.display_name)
+                    div("avatar-sq", text=(row.display_name[:1] or "S").upper())
                     span(row.display_name, "nav-label")
 
         user = system.current_user()
@@ -74,15 +65,58 @@ def build(state: PageState) -> None:
                    on_click=lambda: check_now(state.banner))
             quit_button()
 
-    @ui.refreshable
-    def body():
-        _SCREENS[state.view](state)
+    first_load = {"done": False}
 
-    def navigate():
+    def _sessions_page():
+        # Coming back to the app: reopen the last session that has files,
+        # once per page load (Back then returns to this list)
+        if not first_load["done"]:
+            first_load["done"] = True
+            latest = session_service.latest_session_id()
+            loaded = session_service.load(latest) if latest else None
+            if loaded and loaded.files:
+                ui.navigate.to(f"/session/{latest}")
+                return
+        state.view = "sessions"
+        sessions.sessions_view(state)
+
+    def _session_page(sid: str):
+        first_load["done"] = True
+        state.view = "session"
+        if state.ensure_session(sid):
+            session.session_view(state)
+        else:
+            _missing_session(state)
+
+    def _review_page(sid: str, args: PageArguments):
+        first_load["done"] = True
+        state.view = "review"
+        if not state.ensure_session(sid):
+            _missing_session(state)
+            return
+        file_id = args.query_parameters.get("file")
+        state.review_file_id = int(file_id) if file_id and file_id.isdigit() else None
+        review.review_view(state)
+
+    def _upload_page(sid: str):
+        first_load["done"] = True
+        state.view = "upload"
+        if state.ensure_session(sid):
+            upload.upload_view(state)
+        else:
+            _missing_session(state)
+
+    def _settings_page(args: PageArguments):
+        first_load["done"] = True
+        state.view = "settings"
+        state.settings_tab = args.query_parameters.get("tab") or "models"
+        settings.settings_view(state)
+
+    def _path_changed(path: str):
+        current["path"] = path.split("?")[0]
         sidebar.refresh()
-        body.refresh()
 
-    state.bind(navigate, sidebar.refresh)
+    state.bind(sidebar.refresh)
 
     with div("app"):
         with ui.element("nav").classes("sidebar").props('aria-label="Main"'):
@@ -90,4 +124,11 @@ def build(state: PageState) -> None:
         with ui.element("main").classes("main"):
             state.banner = update_banner()
             state.dialog_host = ui.element("div")
-            body()
+            state.frame = ui.sub_pages({
+                "/": _sessions_page,
+                "/session/{sid}": _session_page,
+                "/session/{sid}/review": _review_page,
+                "/session/{sid}/upload": _upload_page,
+                "/settings": _settings_page,
+            })
+    context.client.sub_pages_router.on_path_changed(_path_changed)

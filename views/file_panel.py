@@ -13,6 +13,7 @@ from services import files as file_service
 from services import presets as preset_service
 from services import reviews as review_service
 from ui_common import (
+    badge,
     bar,
     button,
     chip,
@@ -31,15 +32,14 @@ from views.state import PageState
 log = logging.getLogger(__name__)
 
 PAGE_SIZE = 50
-_TABS = [("overview", "Overview"), ("problems", "Problems"), ("breakdown", "Breakdown"),
-         ("history", "Review history")]
+_TABS = [("overview", "Overview"), ("problems", "Problems"), ("history", "Review history")]
 _WALL_COLOURS = {"ok": "#cdebd7", "real": "#9fd3b2", "low": "#f4a3a0", "bad": "#d9d9d9", "none": "#ffffff"}
 _ISSUES = {
     "empty":     "Empty / zero",
     "negative":  "Negative values",
     "above":     "Above 120% of nominal",
     "infinite":  "Infinite values (≥ 1000)",
-    "below_min": "Below minimum (not confirmed real)",
+    "below_min": "Below threshold (not confirmed real)",
 }
 
 
@@ -183,6 +183,17 @@ def _panel(state: PageState, fa: FileAnalysis, detail: dict, dlg) -> None:
                 status_chip(status)
             sha = f" · SHA-256 {fa.file_sha256[:12]}…" if fa.file_sha256 else ""
             div("panel-sub", text=f"{fa.size_str} grid · {fa.manufacturer} · {fa.pipe_type}{sha}")
+            if s:
+                with div("hero", "panel-metrics"):
+                    for value, label, cls in [
+                        (f"{s.quality_pct:.1f}%", "Quality", f"c-{s.status}"),
+                        (f"{s.valid_cells:,}", f"valid of {s.total_cells:,} cells", ""),
+                        (f"{s.below_minimum:,}", "below threshold, open", "c-fail" if s.below_minimum else ""),
+                        (f"{s.below_min_real:,}", "confirmed real", ""),
+                    ]:
+                        with div():
+                            div("hero-num", cls, text=value)
+                            div("hero-lbl", text=label)
         with div("tabs").props('role="tablist"'):
             for key, label in _TABS:
                 def _tab(k=key):
@@ -240,8 +251,6 @@ def _panel(state: PageState, fa: FileAnalysis, detail: dict, dlg) -> None:
                 _overview(state, fa, settings, recalc)
             elif tab == "problems":
                 _problems(fa)
-            elif tab == "breakdown":
-                _breakdown(fa)
             else:
                 _history(fa)
 
@@ -255,19 +264,8 @@ def _overview(state: PageState, fa: FileAnalysis, settings: dict, recalc) -> Non
     s = fa.stats
     if s is None:
         return
-    with div("hero"):
-        for value, label, cls in [
-            (f"{s.quality_pct:.1f}%", "Quality", f"c-{s.status}"),
-            (f"{s.valid_cells:,}", f"valid of {s.total_cells:,} cells", ""),
-            (f"{s.below_minimum:,}", "below minimum, open", "c-fail" if s.below_minimum else ""),
-            (f"{s.below_min_real:,}", "confirmed real", ""),
-        ]:
-            with div():
-                div("hero-num", cls, text=value)
-                div("hero-lbl", text=label)
-
     with ui.element("section"):
-        ui.html('<h3 class="section-title">Settings</h3>')
+        ui.html('<h3 class="section-title">Properties</h3>')
         with div("props"):
             div("k", text="Pipe type")
             with div("v"):
@@ -280,12 +278,13 @@ def _overview(state: PageState, fa: FileAnalysis, settings: dict, recalc) -> Non
                 nom = field(ui.number(value=round(fa.nominal_in, 4), step=0.001, min=0, format="%.3f"),
                             "w-sm", "num-right").props("suffix=in").mark("panel-nom")
                 span(f"{fa.nominal_mm:.2f} mm", "muted")
-            div("k", text="Minimum wall")
+            div("k", text="Threshold")
             with div("v"):
                 mn = field(ui.number(value=fa.minimum_mm if fa.minimum_mm > 0 else None,
-                                     placeholder="—", step=0.1, min=0), "w-sm", "num-right").props("suffix=mm").mark("panel-min")
-                span("Readings below it are checked on the A-scan", "muted")
-            div("k", text="Readings")
+                                     placeholder="—", step=0.1, min=0), "w-sm", "num-right").props(
+                    "suffix=mm").mark("panel-min")
+                span("Cells below it are checked on the A-scan", "muted")
+            div("k", text="Valid readings")
             with div("v"):
                 if s.min_value is not None:
                     span(f"{s.min_value:.2f} – {s.max_value:.2f} mm, mean {s.mean_value:.2f} mm")
@@ -293,6 +292,9 @@ def _overview(state: PageState, fa: FileAnalysis, settings: dict, recalc) -> Non
                     span("No valid readings", "muted")
             div("k", text="Model")
             div("v", text=fa.manufacturer or "—")
+            div("k", text="A-scan file")
+            with div("v"):
+                _ascan_field(fa)
         settings.update(pt=pt, jt=jt, nom=nom, min=mn)
 
         def _preset_nominal():
@@ -322,12 +324,12 @@ def _overview(state: PageState, fa: FileAnalysis, settings: dict, recalc) -> Non
         above_inf = sum(1 for c in s.problem_cells if c.issue == "above" and c.value >= INFINITE_VALUE_MM)
         for label, n, kind in [
             ("Valid", s.valid_cells, "good"),
-            ("incl. real below min", s.below_min_real, "good"),
+            ("incl. real below threshold", s.below_min_real, "good"),
             ("Empty / zero", s.empty_or_zero, "accent"),
             ("Negative", s.negative_values, "warning"),
             ("Above 120% nominal", s.above_threshold - above_inf, "warning"),
             ("Infinite (≥ 1000)", above_inf, "warning"),
-            ("Below minimum", s.below_minimum, "fail"),
+            ("Below threshold", s.below_minimum, "fail"),
         ]:
             if n == 0 and label != "Valid":
                 continue
@@ -343,7 +345,7 @@ def _overview(state: PageState, fa: FileAnalysis, settings: dict, recalc) -> Non
             span("Wall map")
             div("spacer")
             with div("legend"):
-                for cls, label in [("ok", "OK"), ("real", "Real < min"), ("low", "Below min"),
+                for cls, label in [("ok", "OK"), ("real", "Real < threshold"), ("low", "< Threshold"),
                                    ("bad", "Empty / invalid")]:
                     with ui.element("span"):
                         ui.element("i").classes(f"wm-{cls}")
@@ -354,27 +356,24 @@ def _overview(state: PageState, fa: FileAnalysis, settings: dict, recalc) -> Non
             div("muted", text=f"Each block is {wm.rows_per_block} × {wm.cols_per_block} cells "
                               "and shows its worst cell.")
 
-    _ascan_section(fa)
-
 
 def preset_service_nominal(state: PageState, fa: FileAnalysis, pt: str, jt: str) -> float:
     return file_service.preset_nominal(state.presets, fa.manufacturer or state.manufacturer, pt, jt)
 
 
-def _ascan_section(fa: FileAnalysis) -> None:
-    with ui.element("section"):
-        ui.html('<h3 class="section-title">A-scan file</h3>')
-        with div("field-row"):
-            path = field(ui.input(value=fa.ascan_path, placeholder="Path to the A-scan TXT file"),
-                         "w-full").props('aria-label="A-scan file path"')
+def _ascan_field(fa: FileAnalysis) -> None:
+    """The A-scan file path with Browse / Test / Export SVGs."""
+    with div("ascan-field"):
+        path = field(ui.input(value=fa.ascan_path, placeholder="Path to the A-scan TXT file"),
+                     "w-full").props('aria-label="A-scan file path"').mark("panel-ascan")
 
-            def _save():
-                if file_service.set_ascan_path(fa, path.value) and fa.ascan_path:
-                    notify("A-scan path saved")
-                if path.value != fa.ascan_path:
-                    path.value = fa.ascan_path
-            path.on("blur", lambda _: _save())
-            path.on("keydown.enter", lambda _: _save())
+        def _save():
+            if file_service.set_ascan_path(fa, path.value) and fa.ascan_path:
+                notify("A-scan path saved")
+            if path.value != fa.ascan_path:
+                path.value = fa.ascan_path
+        path.on("blur", lambda _: _save())
+        path.on("keydown.enter", lambda _: _save())
 
         with div("chip-row"):
             async def _browse():
@@ -382,7 +381,7 @@ def _ascan_section(fa: FileAnalysis) -> None:
                 if chosen:
                     path.set_value(chosen)
                     _save()
-            button("Browse…", _browse, icon="folder_open")
+            button("Browse…", _browse, kind="ghost", icon="folder_open")
 
             async def _test():
                 _save()
@@ -395,7 +394,7 @@ def _ascan_section(fa: FileAnalysis) -> None:
                     notify(error, "negative")
                 else:
                     notify(f"Indexed {idx.count} A-scan positions")
-            test = button("Test", _test, icon="search")
+            test = button("Test", _test, kind="ghost", icon="search")
 
             async def _export():
                 _save()
@@ -411,8 +410,8 @@ def _ascan_section(fa: FileAnalysis) -> None:
                     notify(f"Export failed: {ex}", "negative")
                 finally:
                     export.props(remove="loading")
-            export = button("Export SVGs", _export, icon="download",
-                            tooltip="Save every below-minimum A-scan (with its review cursors) as SVG")
+            export = button("Export SVGs", _export, kind="ghost", icon="download",
+                            tooltip="Save every A-scan below the threshold (with its review cursors) as SVG")
 
 
 # ── Tab: Problems ────────────────────────────────────────────────────────────
@@ -445,34 +444,6 @@ def _problems(fa: FileAnalysis) -> None:
                 ])
 
 
-# ── Tab: Breakdown ───────────────────────────────────────────────────────────
-
-def _breakdown(fa: FileAnalysis) -> None:
-    s = fa.stats
-    nom = fa.nominal_mm
-    if not s or not s.has_nominal or nom <= 0:
-        div("muted", text="Set a nominal wall to see the breakdown.")
-        return
-    levels = [
-        ("Below 80% of nominal", s.cells_below_80, nom * .8),
-        ("Below 60% of nominal", s.cells_below_60, nom * .6),
-        ("Below 40% of nominal", s.cells_below_40, nom * .4),
-    ]
-    with div("count-chips"):
-        for label, cells, _ in levels:
-            chip(f"{len(cells):,} {label.lower()} ({_pct(len(cells), s.valid_cells)} of valid)",
-                 "fail" if cells else "")
-    with div("groups"):
-        for label, cells, limit in levels:
-            if not cells:
-                continue
-            with ui.expansion(f"{label}: {len(cells):,} cells (< {limit:.2f} mm)").classes("group w-full"):
-                cell_table(cells, ["Row (mm)", "Col (°)", "Value (mm)", "% of nominal"], lambda c: [
-                    (c.row_pos, ""), (c.col_pos, ""), (f"{c.value:.3f}", ""),
-                    (f"{c.value / nom * 100:.1f}%", "c-fail"),
-                ])
-
-
 # ── Tab: Review history ──────────────────────────────────────────────────────
 
 _ACTIONS = {"real": ("confirmed", "Real", "good"), "not_real": ("marked", "Not real", "fail"),
@@ -497,7 +468,7 @@ def _history(fa: FileAnalysis) -> None:
                 span(where, "text-weight-medium")
                 span(f" {verb} ")
                 if label:
-                    chip(label, kind)
+                    badge(label, kind)
                 measured = ev.get("calc_thickness_mm")
                 extra = f" · measured {measured:.2f} mm" if measured else ""
                 span(f" · {ev['reviewer'] or 'unknown'} · {fmt_when(ev['at'])}{extra}", "muted")

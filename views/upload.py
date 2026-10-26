@@ -8,7 +8,7 @@ from nicegui import events, ui
 from services import files as file_service
 from services import presets as preset_service
 from services.files import UploadPreview
-from ui_common import button, chip, div, field, marker, notify, span
+from ui_common import badge, button, chip, div, field, marker, notify, span
 from views.sessions import th
 from views.state import PageState
 
@@ -164,12 +164,12 @@ def _upload_row(state: PageState, p: UploadPreview, rows) -> None:
             span(p.grid.size_str if p.grid else "—", "num")
         with ui.element("td"):
             if not p.ok:
-                chip(p.error or "Could not read", "fail")
+                badge(p.error or "Could not read", "fail")
                 span("Will be skipped", "upload-sub")
             elif not p.ready:
-                chip("Needs pipe type", "warning")
+                badge("Needs pipe type", "warning")
             else:
-                chip("Ready", "good")
+                badge("Ready", "good")
         with ui.element("td").classes("w-act"):
             button(icon="close", kind="icon ghost", on_click=_remove, tooltip="Remove").props(
                 f'aria-label="Remove {p.filename}"')

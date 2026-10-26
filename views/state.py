@@ -3,12 +3,15 @@
 import asyncio
 from collections.abc import Callable
 
+from nicegui import ui
+
 from models import FileAnalysis, sort_key
 from services import presets as preset_service
 from services import sessions as session_service
 from ui_common import notify
 
-# Screens, by the name state.go() takes
+# Screens and their addresses (real URLs, so the browser's back and
+# forward buttons work)
 VIEWS = ("sessions", "session", "upload", "review", "settings")
 
 
@@ -31,29 +34,51 @@ class PageState:
         # area (set by the shell)
         self.dialog_host = None
         self.banner = None        # update banner (set by the shell)
-        self._navigate: Callable[[], object] | None = None
+        self.frame = None         # the ui.sub_pages element (set by the shell)
+        self.header_refresh: Callable[[], object] | None = None   # a session's tab counts
         self._refresh_nav: Callable[[], object] | None = None
 
     # ── Navigation ──────────────────────────────────────────────────
-    def bind(self, navigate: Callable[[], object], refresh_nav: Callable[[], object] | None = None) -> None:
-        self._navigate = navigate
+    def bind(self, refresh_nav: Callable[[], object]) -> None:
         self._refresh_nav = refresh_nav
 
-    def go(self, view: str) -> None:
+    def path(self, view: str) -> str:
         if view not in VIEWS:
             raise ValueError(view)
-        self.view = view
-        if self._navigate:
-            self._navigate()
+        if view == "sessions":
+            return "/"
+        if view == "settings":
+            return f"/settings?tab={self.settings_tab}"
+        base = f"/session/{self.session_id}"
+        if view == "upload":
+            return base + "/upload"
+        if view == "review":
+            return base + "/review" + (f"?file={self.review_file_id}" if self.review_file_id else "")
+        return base
+
+    def go(self, view: str) -> None:
+        """Open a screen (adds a browser history entry)."""
+        ui.navigate.to(self.path(view))
 
     def redraw(self) -> None:
-        if self._navigate:
-            self._navigate()
+        """Draw the current screen and the sidebar again."""
+        if self.frame is not None:
+            self.frame.refresh()
+        self.refresh_nav()
+
+    def redraw_header(self) -> None:
+        """Redraw a session's Files / Review tab counts."""
+        if self.header_refresh:
+            self.header_refresh()
 
     def refresh_nav(self) -> None:
         """Redraw only the sidebar (e.g. its open-review count)."""
         if self._refresh_nav:
             self._refresh_nav()
+
+    def ensure_session(self, session_id: str) -> bool:
+        """Make ``session_id`` the open session (a screen's address names it)."""
+        return session_id == self.session_id or self.open_session(session_id)
 
     # ── Session ─────────────────────────────────────────────────────
     def open_session(self, session_id: str) -> bool:

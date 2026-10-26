@@ -27,7 +27,7 @@ def settings_view(state: PageState) -> None:
             for key, label in _SECTIONS:
                 def _go(k=key):
                     state.settings_tab = k
-                    state.redraw()
+                    state.go("settings")
                 with div("nav-item" + (" active" if state.settings_tab == key else "")).on(
                         "click", _go).mark(f"settings-{key}"):
                     span(label, "nav-label")

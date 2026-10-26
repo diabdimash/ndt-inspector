@@ -1,7 +1,8 @@
-"""Review queue: go through a file's below-minimum cells one A-scan at a
-time. Real / Not real saves the decision and moves to the next open cell."""
+"""Review tab of a session: go through a file's cells below the threshold
+one A-scan at a time. Real / Not real saves and moves to the next open cell."""
 
 import asyncio
+import html
 import logging
 import uuid
 
@@ -14,89 +15,54 @@ from services import reviews as review_service
 from ui_common import (
     bar,
     button,
-    chip,
+    decision_badge,
     div,
     field,
     fmt_when,
     notify,
     pick_file,
-    pick_folder,
     span,
 )
 from views import waveform
+from views.session import session_header
 from views.state import PageState
 
 log = logging.getLogger(__name__)
 
 
 def candidates(state: PageState) -> list[FileAnalysis]:
-    """Files with a minimum and cells below it (open or already reviewed)."""
+    """Files with a threshold and cells below it (open or already reviewed)."""
     return [f for f in state.files
             if f.minimum_mm > 0 and f.stats and (f.stats.below_minimum or f.stats.below_min_real)]
 
 
 def review_view(state: PageState) -> None:
-    if not state.session_id:
-        with div("empty"):
-            ui.icon("monitor_heart")
-            div("empty-title", text="No session open")
-            button("Go to sessions", lambda: state.go("sessions"), kind="primary")
-        return
-
+    session_header(state, "review")
     files = candidates(state)
     fa = state.file_by_id(state.review_file_id)
     if fa not in files:
         fa = files[0] if files else None
     state.review_file_id = fa.file_id if fa else None
 
-    with div("topbar"):
-        span(state.session_name or "Session", "crumb").on("click", lambda: state.go("session"))
-        span("/", "crumb-sep")
-        div("h1", text="Review queue")
-        if fa:
-            span("/", "crumb-sep")
-            choice = field(ui.select({f.file_id: f.filename for f in files}, value=fa.file_id),
-                           "w-lg").props('aria-label="File to review"')
-
-            def _switch(e):
-                state.review_file_id = e.value
-                state.redraw()
-            choice.on_value_change(_switch)
-        div("spacer")
-        if fa:
-            async def _export():
-                folder = await pick_folder("Folder for the A-scan SVGs")
-                if not folder:
-                    return
-                export.props("loading")
-                try:
-                    written, total = await asyncio.to_thread(review_service.export_svgs, fa, folder)
-                    notify(f"Saved {written} of {total} A-scans to {folder}")
-                except Exception as ex:
-                    log.exception("A-scan SVG export failed")
-                    notify(f"Export failed: {ex}", "negative")
-                finally:
-                    export.props(remove="loading")
-            export = button("Export SVGs", _export, kind="ghost", icon="download")
-
     if fa is None:
         with div("empty"):
             ui.icon("task_alt")
             div("empty-title", text="Nothing to review")
-            div(text="No file in this session has readings below its minimum wall. "
-                     "Set a minimum on the session page first.")
-            button("Back to session", lambda: state.go("session"), kind="primary")
+            div(text="No file in this session has readings below its threshold. "
+                     "Select files on the Files tab and set a threshold first.")
+            button("Back to files", lambda: state.go("session"), kind="primary")
         return
 
-    ReviewScreen(state, fa).build()
+    ReviewScreen(state, fa, files).build()
 
 
 class ReviewScreen:
     """State of one file's review: the queue, the current cell and its scan."""
 
-    def __init__(self, state: PageState, fa: FileAnalysis):
+    def __init__(self, state: PageState, fa: FileAnalysis, files: list[FileAnalysis]):
         self.state = state
         self.fa = fa
+        self.files = files
         self.items: list[review_service.QueueItem] = []
         self.idx = 0
         self.index: AScanIndex | None = None
@@ -153,7 +119,7 @@ class ReviewScreen:
             item.review = {"is_real": is_real, "reviewer": "", "reviewed_at": "",
                            "calc_thickness_mm": cursors.get("thickness")}
             self.undo.append(self.idx)
-            self.state.refresh_nav()
+            self.state.redraw_header()
             nxt = review_service.next_open(self.items, self.idx)
             await self.show(self.idx if nxt is None else nxt)
         except Exception as ex:
@@ -170,7 +136,7 @@ class ReviewScreen:
             idx = self.undo.pop()
             await asyncio.to_thread(review_service.clear, self.fa, self.items[idx].cell)
             self.items[idx].review = None
-            self.state.refresh_nav()
+            self.state.redraw_header()
             await self.show(idx)
         finally:
             self.saving = False
@@ -179,7 +145,7 @@ class ReviewScreen:
         item = self.items[self.idx]
         await asyncio.to_thread(review_service.clear, self.fa, item.cell)
         item.review = None
-        self.state.refresh_nav()
+        self.state.redraw_header()
         self.render.refresh()
 
     async def _cursors(self) -> dict:
@@ -226,7 +192,7 @@ class ReviewScreen:
             elif not self.items:
                 with div("empty"):
                     ui.icon("task_alt")
-                    div("empty-title", text="No cells below the minimum")
+                    div("empty-title", text="No cells below the threshold")
             elif self.index is None:
                 self._ascan_setup()
             else:
@@ -237,23 +203,44 @@ class ReviewScreen:
         total = len(self.items)
         with div("queue").props('aria-label="Cells to review"'):
             with div("queue-head"):
+                if len(self.files) > 1:
+                    choice = field(ui.select({f.file_id: f.filename for f in self.files}, value=self.fa.file_id),
+                                   "w-full").props('aria-label="File to review"').mark("review-file")
+
+                    def _switch(e):
+                        self.state.review_file_id = e.value
+                        self.state.go("review")
+                    choice.on_value_change(_switch)
+                else:
+                    div("queue-file", text=self.fa.filename)
                 with div("queue-progress"):
                     span(f"{done} of {total} reviewed", "text-weight-medium")
                     div("spacer")
                     span(f"{total - done} left", "muted")
                 bar(done / total * 100 if total else 0, "accent", "wide")
-            with div("queue-list"):
-                for i, it in enumerate(self.items):
-                    c = it.cell
-                    cls = "q-row" + (" done" if not it.is_open else "") + (" current" if i == self.idx else "")
-                    with div(cls).on("click", lambda _, i=i: self.show(i)).mark(f"cell-{i}"):
-                        div("dot")
-                        span(f"Pos {c.row_pos} · col {c.col_pos}", "q-row-name")
-                        if it.review:
-                            chip(REVIEW_LABELS[it.review["is_real"]],
-                                 "good" if it.review["is_real"] else "fail").classes("q-row-val")
-                        else:
-                            span(f"{c.value:.2f} mm", "q-row-val")
+            # One HTML block for the whole list: thousands of cells stay fast
+            rows = []
+            for i, it in enumerate(self.items):
+                c = it.cell
+                cls = "q-row" + (" done" if not it.is_open else "") + (" current" if i == self.idx else "")
+                if it.review:
+                    real = it.review["is_real"]
+                    right = (f'<span class="badge {"good" if real else "fail"} q-row-val">'
+                             f'{REVIEW_LABELS[real]}</span>')
+                else:
+                    right = f'<span class="q-row-val">{c.value:.2f} mm</span>'
+                rows.append(f'<div class="{cls}" data-i="{i}"><div class="dot"></div>'
+                            f'<span class="q-row-name">Pos {html.escape(str(c.row_pos))} · '
+                            f'col {html.escape(str(c.col_pos))}</span>{right}</div>')
+            ui.html("".join(rows)).classes("queue-list").on(
+                "click", self._pick, js_handler='(e) => { const r = e.target.closest("[data-i]"); '
+                                                 'if (r) emit(Number(r.dataset.i)); }').mark("queue-list")
+        ui.run_javascript('setTimeout(() => document.querySelector(".q-row.current")'
+                          '?.scrollIntoView({block: "nearest"}), 50)')
+
+    async def _pick(self, e) -> None:
+        if isinstance(e.args, int) and 0 <= e.args < len(self.items):
+            await self.show(e.args)
 
     def _ascan_setup(self) -> None:
         with div("note", "warn" if not self.fa.ascan_path else "error"):
@@ -284,7 +271,7 @@ class ReviewScreen:
                     div("note-title", text=f"All {len(self.items)} cells of {self.fa.filename} are reviewed")
                     div("muted", text="You can still change any decision below.")
                 div("spacer")
-                button("Back to session", lambda: self.state.go("session"))
+                button("Back to files", lambda: self.state.go("session"))
 
         with div("cell-head"):
             with div():
@@ -293,7 +280,7 @@ class ReviewScreen:
             div("spacer")
             with div("reading"):
                 div("reading-val", text=f"{c.value:.2f} mm")
-                div("reading-sub", text=f"minimum {self.fa.minimum_mm:g} mm")
+                div("reading-sub", text=f"threshold {self.fa.minimum_mm:g} mm")
 
         with div("wave-card"):
             if self.scan is None:
@@ -321,7 +308,8 @@ class ReviewScreen:
             when = f" on {fmt_when(r['reviewed_at'])}" if r.get("reviewed_at") else ""
             measured = f" · measured {r['calc_thickness_mm']:.2f} mm" if r.get("calc_thickness_mm") else ""
             with div("hints"):
-                span(f"Marked {REVIEW_LABELS[r['is_real']]}{who}{when}{measured}", "prev-review")
+                decision_badge(r["is_real"])
+                span(f"{who}{when}{measured}".lstrip(" ·") or "Decision saved", "prev-review")
                 button("Clear decision", self.clear_current, kind="ghost")
 
         disabled = self.scan is None

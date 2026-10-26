@@ -112,7 +112,7 @@ def test_sessions_table_search_rename_and_delete():
             await user.open("/")
             await user.should_see("All sessions")    # the latest session is empty: stay on the list
             await user.should_see("Other session")
-            await user.should_see("1 fail")
+            await user.should_see("1 Fail")
             await _set(user, "session-search", "zzz")
             await user.should_see("No sessions match your search.")
             await _set(user, "session-search", "smoke")
@@ -125,10 +125,31 @@ def test_sessions_table_search_rename_and_delete():
             await _click(user, "delete-Renamed_session")
             await user.should_see("Delete session")
             await _click(user, "confirm")
-            await user.should_see("Deleted")
+            await user.should_see("Deleted 1 session")
     _run(scenario)
     names = {r.name for r in session_service.list_sessions()}
     assert len(names) == 1
+
+
+def test_sessions_bulk_delete_with_checkboxes():
+    import app
+    session_service.create("First", "MR-6")
+    session_service.create("Second", "HMF")
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Second")
+            for box in user.find(kind=ui.checkbox).elements:
+                if box.props.get("aria-label") == "Select all sessions":
+                    box.value = True
+            await user.should_see("2 selected")
+            await _click(user, "delete-selected")
+            await user.should_see("Delete sessions")
+            await _click(user, "confirm")
+            await user.should_see("Deleted 2 sessions")
+    _run(scenario)
+    assert session_service.list_sessions() == []
 
 
 # ── Session files ────────────────────────────────────────────────────────────
@@ -141,8 +162,9 @@ def test_session_screen_shows_every_column_and_summary():
         async with user_simulation(root=app.create_page) as user:
             await user.open("/")
             for text in ["Joint12_BR.csv", "Joint12_CK.csv", "75.3%", "95.2%", "Fail", "Good",
-                         "Average quality", "Below minimum", "Min thres.", "<Min", "High", "Empty",
-                         "113", "22", "12.65", "Applies to all 2 files"]:
+                         "Average quality", "Below threshold", "22 open", "Thinnest valid reading",
+                         "Threshold", "< Threshold", "High", "Empty", "113", "12.65",
+                         "Select rows to set their pipe type or threshold"]:
                 await user.should_see(text)
             user.find(kind=ui.label, content="Quality").click()     # sort by quality
             await user.should_see("↑")
@@ -159,15 +181,15 @@ def test_apply_preset_and_minimum_to_selected_files():
             await user.should_see("Joint12_CK.csv")
             boxes = sorted(user.find(kind=ui.checkbox).elements, key=lambda e: e.id)
             boxes[2].value = True                              # Joint12_CK (rows sorted by name)
-            await user.should_see("Applies to the 1 selected file")
             await user.should_see("1 selected")
-            pipe = user.find(marker="preset-pipe").elements.pop()
-            pipe.value = "Booster Line"
-            user.find(marker="apply-preset").click()
-            await user.should_see("Applied Booster Line to 1 file")
-            await _set(user, "bulk-min", 12.0)
-            user.find(marker="set-min").click()
-            await user.should_see("Minimum set to 12 mm for 1 file")
+            await _click(user, "bulk-pipe-BR-Standard")
+            await user.should_see("1 file set to Booster Line")
+            boxes = sorted(user.find(kind=ui.checkbox).elements, key=lambda e: e.id)
+            boxes[2].value = True
+            await user.should_see("1 selected")
+            await _set(user, "bulk-threshold-value", 12.0)
+            await _click(user, "bulk-threshold-set")
+            await user.should_see("Threshold set to 12 mm for 1 file")
     _run(scenario)
     files = _files(sid)
     assert files["Joint12_CK.csv"].pipe_type == "Booster Line"
@@ -268,8 +290,6 @@ def test_file_panel_tabs_and_settings():
             await user.should_see("Review 22 cells")
             user.find(marker="tab-problems").click()
             await user.should_see("Empty / zero — 7 cells")
-            user.find(marker="tab-breakdown").click()
-            await user.should_see("below 80% of nominal")
             user.find(marker="tab-history").click()
             await user.should_see("No cell of this file has been reviewed yet.")
             user.find(marker="tab-overview").click()
@@ -295,7 +315,7 @@ def test_review_real_not_real_undo_and_keyboard(tmp_path):
                 lambda _: {"front": 200.0, "back": 4470.0, "thickness": 12.64}
             await user.open("/")
             await user.should_see("Joint12_BR.csv")
-            user.find(marker="nav-Review_queue").click()
+            user.find(marker="session-tab-review").click()
             await user.should_see("Cell 1 of 22")
             await user.should_see("0 of 22 reviewed")
             user.find(marker="decide-real").click()
@@ -324,7 +344,7 @@ def test_review_asks_for_the_ascan_file(tmp_path):
         async with user_simulation(root=app.create_page) as user:
             await user.open("/")
             await user.should_see("Joint12_BR.csv")
-            user.find(marker="nav-Review_queue").click()
+            user.find(marker="session-tab-review").click()
             await user.should_see("Choose the A-scan file for Joint12_BR.csv")
             await _set(user, "ascan-path", f'"{path}"')
             user.find(kind=ui.button, content="Use this file").click()
@@ -343,7 +363,7 @@ def test_review_with_nothing_to_review():
         async with user_simulation(root=app.create_page) as user:
             await user.open("/")
             await user.should_see("Joint12_CK.csv")
-            user.find(marker="nav-Review_queue").click()
+            user.find(marker="session-tab-review").click()
             await user.should_see("Nothing to review")      # no file has a minimum
     _run(scenario)
 
@@ -524,5 +544,28 @@ def test_file_panel_ascan_section_and_history(tmp_path):
             await user.should_see("Not real")
             await user.should_see("measured 12.50 mm")
             await _click(user, "tab-problems")
-            await user.should_see("Below minimum (not confirmed real) — 22 cells")
+            await user.should_see("Below threshold (not confirmed real) — 22 cells")
+    _run(scenario)
+
+
+def test_every_screen_has_an_address_and_back_works(tmp_path):
+    import app
+    sid, fid = _seed(tmp_path, ascan=True)
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Thinnest valid reading")         # last session reopens
+            await _click(user, "session-tab-review")
+            await user.should_see("Cell 1 of 22")
+            user.navigate.back()
+            await user.should_see("Thinnest valid reading")
+            user.navigate.forward()
+            await user.should_see("Cell 1 of 22")
+            await user.open(f"/session/{sid}/review?file={fid}")    # a direct address
+            await user.should_see("Cell 1 of 22")
+            await user.open("/settings?tab=about")
+            await user.should_see("Licence")
+            await user.open("/session/nope")
+            await user.should_see("This session no longer exists")
     _run(scenario)
