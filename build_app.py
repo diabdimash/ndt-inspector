@@ -27,7 +27,7 @@ ROOT = Path(__file__).parent
 STAGING_DIR = ROOT / "_staging"
 
 # Only compile business logic — UI files break with Cython
-SOURCE_DIRS_COMPILE = ["core", "export"]
+SOURCE_DIRS_COMPILE = ["core", "export", "services"]
 SOURCE_FILES_COMPILE = ["models.py"]
 
 COLLECT_ALL = ["openpyxl", "reportlab", "et_xmlfile", "cryptography"]
@@ -146,12 +146,12 @@ def prepare_staging():
     STAGING_DIR.mkdir()
 
     # Copy all source files
-    for f in ["main.py", "app.py", "models.py", "ui_common.py", "ui_styles.py", "version.py"]:
+    for f in ["main.py", "app.py", "models.py", "ui_common.py", "version.py"]:
         src = ROOT / f
         if src.exists():
             shutil.copy2(src, STAGING_DIR / f)
 
-    for d in ["core", "views", "export", "samples"]:
+    for d in ["core", "services", "views", "export", "samples", "assets"]:
         src = ROOT / d
         if src.exists():
             shutil.copytree(src, STAGING_DIR / d,
@@ -185,10 +185,10 @@ def build_exe(source_dir, app_name):
     for pkg in COLLECT_ALL:
         cmd.extend(["--collect-all", pkg])
 
-    # Add samples
-    samples = source_dir / "samples"
-    if samples.exists():
-        cmd.extend(["--add-data", f"{samples}{sep}samples"])
+    # Sample grids (self-test) and the stylesheet
+    for data_dir in ("samples", "assets"):
+        if (source_dir / data_dir).exists():
+            cmd.extend(["--add-data", f"{source_dir / data_dir}{sep}{data_dir}"])
 
     # Icon
     icon = ROOT / "icon.ico"
@@ -264,7 +264,7 @@ def main():
 
     print(f"{'=' * 60}")
     print(f"  NDT Inspector Build v{VERSION}")
-    print(f"  Protection: {'NONE' if args.skip_compile else 'Cython (core + export)'}")
+    print(f"  Protection: {'NONE' if args.skip_compile else 'Cython (core, export, services)'}")
     print(f"{'=' * 60}\n")
 
     if not args.no_clean:

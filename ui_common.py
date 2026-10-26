@@ -1,13 +1,21 @@
-"""Shared UI helper functions for NDT Inspector."""
+"""Shared UI building blocks for NDT Inspector screens.
 
+Looks come from assets/app.css; these helpers only attach its classes.
+"""
+
+import asyncio
 import logging
-import re
+from datetime import datetime
+from pathlib import Path
 
 from nicegui import ui
 
 from core.cleanliness import status_for
 
 log = logging.getLogger(__name__)
+
+STYLESHEET = Path(__file__).resolve().parent / "assets" / "app.css"
+STATUS_LABELS = {"good": "Good", "warning": "Warning", "fail": "Fail"}
 
 
 def notify(msg, type_="positive"):
@@ -17,15 +25,60 @@ def notify(msg, type_="positive"):
         pass
 
 
-def badge(status):
-    c = {"good": "badge-good", "warning": "badge-warning"}.get(status, "badge-fail")
-    label = {"good": "GOOD", "warning": "WARN", "fail": "FAIL"}.get(status, status.upper())
-    return f'<span class="badge {c}">{label}</span>'
+def button(text: str = "", on_click=None, *, kind: str = "", icon: str | None = None,
+           tooltip: str | None = None) -> ui.button:
+    """A button in the app's style. kind: "", primary, ghost, danger, icon, lg
+    (several separated by spaces)."""
+    b = ui.button(text, icon=icon, on_click=on_click, color=None).props("flat no-caps no-ripple")
+    b.classes("btn " + " ".join(f"btn-{k}" for k in kind.split()))
+    if tooltip:
+        b.tooltip(tooltip)
+    return b
 
 
-def qcolor(pct):
-    """Colour for a quality percentage, using the same thresholds as the status."""
-    return {"good": "var(--c-good)", "warning": "var(--c-warn)"}.get(status_for(pct), "var(--c-fail)")
+def field(el, *classes: str):
+    """Give a Quasar input / select / number the app's compact field style."""
+    return el.props("dense outlined hide-bottom-space").classes("fld " + " ".join(classes))
+
+
+def div(*classes: str, text: str | None = None):
+    """A div with stylesheet classes, or a text label with them."""
+    if text is not None:
+        return ui.label(text).classes(" ".join(classes))
+    return ui.element("div").classes(" ".join(classes))
+
+
+def marker(*parts) -> str:
+    """A test marker from parts (markers cannot contain spaces)."""
+    return "-".join(str(p) for p in parts).replace(" ", "_")
+
+
+def span(text: str, *classes: str) -> ui.label:
+    el = ui.label(text)
+    el.tag = "span"
+    return el.classes(" ".join(classes))
+
+
+def chip(text: str, kind: str = "") -> ui.label:
+    return span(text, "chip", kind)
+
+
+def status_chip(status: str) -> ui.label:
+    return chip(STATUS_LABELS.get(status, status.title()), status)
+
+
+def bar(pct: float, kind: str, *classes: str):
+    """A small bar filled to ``pct`` (0-100). The width is data, so inline."""
+    with ui.element("div").classes("bar " + " ".join(classes)) as outer:
+        ui.element("div").classes(f"fill-{kind}").style(f"width:{max(0.0, min(pct, 100.0)):.1f}%")
+    return outer
+
+
+def quality_bar(pct: float):
+    kind = status_for(pct)
+    with ui.element("span").classes("qbar"):
+        bar(pct, kind)
+        span(f"{pct:.1f}%", f"c-{kind}", "num", "text-weight-medium")
 
 
 def new_dialog(host=None, persistent: bool = False) -> ui.dialog:
@@ -46,18 +99,47 @@ def new_dialog(host=None, persistent: bool = False) -> ui.dialog:
     return dlg
 
 
-def sep():
-    ui.element("div").style("width:1px;height:30px;background:var(--c-border);flex-shrink:0")
+def confirm(host, title: str, text: str, action: str, on_confirm, danger: bool = True):
+    """A small Cancel / ``action`` dialog; ``on_confirm`` may be async."""
+    with new_dialog(host) as dlg, ui.card().classes("dlg"):
+        div("dlg-title", text=title)
+        div("dlg-text", text=text)
+        with div("dlg-actions"):
+            button("Cancel", dlg.close, kind="ghost")
+
+            async def _go():
+                dlg.close()
+                result = on_confirm()
+                if asyncio.iscoroutine(result):
+                    await result
+            button(action, _go, kind="danger-solid" if danger else "primary").mark("confirm")
+    dlg.open()
+    return dlg
 
 
-def gap(h=8):
-    ui.element("div").style(f"height:{h}px")
+def fmt_mm(v: float | None, digits: int = 2) -> str:
+    return "—" if v is None else f"{v:.{digits}f}"
 
 
-def safe_filename(name: str, default: str = "file", max_len: int = 80) -> str:
-    """Make a string safe to use as a Windows file name."""
-    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(name or "")).strip(" .")
-    return s[:max_len] or default
+def fmt_when(iso: str) -> str:
+    """'Today 11:20', 'Oct 24' or '2025-03-01' for an ISO time."""
+    if not iso:
+        return "—"
+    try:
+        t = datetime.fromisoformat(iso)
+    except ValueError:
+        return iso[:16]
+    now = datetime.now()
+    if t.date() == now.date():
+        return f"Today {t:%H:%M}"
+    if t.year == now.year:
+        return f"{t:%b} {t.day}"
+    return f"{t:%Y-%m-%d}"
+
+
+def initials(name: str) -> str:
+    parts = [p for p in name.replace(".", " ").replace("_", " ").split() if p]
+    return ("".join(p[0] for p in parts[:2]) or "?").upper()
 
 
 def _tk_dialog(kind: str, title: str) -> str | None:
@@ -87,7 +169,6 @@ def _tk_dialog(kind: str, title: str) -> str | None:
 
 
 async def pick_file(title: str) -> str:
-    import asyncio
     path = await asyncio.to_thread(_tk_dialog, "file", title)
     if path is None:
         notify("Could not open the file browser, paste the path instead", "warning")
@@ -95,13 +176,7 @@ async def pick_file(title: str) -> str:
 
 
 async def pick_folder(title: str) -> str:
-    import asyncio
     path = await asyncio.to_thread(_tk_dialog, "folder", title)
     if path is None:
         notify("Could not open the folder browser", "warning")
     return path or ""
-
-
-def clean_path(text: str) -> str:
-    """Strip whitespace and the quotes Windows 'Copy as path' adds."""
-    return (text or "").strip().strip('"').strip("'").strip()

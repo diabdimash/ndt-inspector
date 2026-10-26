@@ -153,21 +153,22 @@ def test_ascan_lookup_refuses_far_or_non_numeric_cells(tmp_path):
 # ── Apply/Set race ───────────────────────────────────────────────────────────
 
 class _Button:
+    is_deleted = False
+
     def props(self, *a, **k):
         pass
 
 
 def test_only_one_file_change_runs_at_a_time(monkeypatch):
-    import views.inspector as insp
-    from models import PageState
+    import views.state as insp
     monkeypatch.setattr(insp, "notify", lambda *a, **k: None)
-    state = PageState()
+    state = insp.PageState()
     ran = []
 
     async def scenario():
-        first = asyncio.create_task(insp._exclusive(state, _Button(), lambda: ran.append(1) or __import__("time").sleep(0.3)))
+        first = asyncio.create_task(insp.exclusive(state, _Button(), lambda: ran.append(1) or __import__("time").sleep(0.3)))
         await asyncio.sleep(0.05)
-        second = await insp._exclusive(state, _Button(), lambda: ran.append(2))
+        second = await insp.exclusive(state, _Button(), lambda: ran.append(2))
         return await first, second
 
     assert asyncio.run(scenario()) == (True, False)

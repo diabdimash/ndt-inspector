@@ -31,7 +31,7 @@ from nicegui import app, background_tasks, ui
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
 from core.paths import get_data_dir
-from ui_common import new_dialog
+from ui_common import button, div, new_dialog
 
 log = logging.getLogger(__name__)
 
@@ -117,11 +117,13 @@ def check_request(host: str, path: str, cookie_key: str | None,
     return "forbidden"
 
 
+# A standalone page (refused requests never get the app stylesheet)
 _FORBIDDEN_PAGE = (
     "<!doctype html><meta charset=utf-8><title>NDT Inspector</title>"
-    "<div style='font-family:system-ui,sans-serif;max-width:440px;margin:15vh auto;"
-    "text-align:center;color:#334155'><h2 style='color:#1e3a5f'>NDT Inspector</h2>"
-    "<p>Open NDT Inspector from its shortcut on this computer.</p></div>"
+    "<style>body{font:14px Inter,'Segoe UI',system-ui,sans-serif;color:#333}"
+    "main{max-width:440px;margin:15vh auto;text-align:center}h1{font-size:18px}</style>"
+    "<main><h1>NDT Inspector</h1>"
+    "<p>Open NDT Inspector from its shortcut on this computer.</p></main>"
 )
 
 
@@ -202,8 +204,8 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
                 f.unlink()
         except (OSError, ValueError) as e:
             log.debug("Instance file not removed: %s", e)
-        from core.storage import close_all_connections
-        close_all_connections()
+        from services.system import close_database
+        close_database()
         log.info("NDT Inspector stopped")
 
     app.on_startup(_startup)
@@ -211,12 +213,11 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
 
 
 _STOPPED_PAGE_JS = (
-    'document.body.innerHTML = \'<div style="font-family:system-ui,sans-serif;'
-    'max-width:420px;margin:15vh auto;text-align:center;color:#334155">'
-    '<h2 style="color:#1e3a5f;margin-bottom:8px">NDT Inspector has stopped</h2>'
-    '<p>Your work is saved. You can close this tab.</p>'
-    '<p style="color:#64748b;font-size:.9rem">Start it again from the '
-    'NDT Inspector shortcut.</p></div>\';'
+    # The app stylesheet stays loaded in <head>, so its classes still apply
+    'document.body.innerHTML = \'<div class="empty stopped">'
+    '<div class="empty-title">NDT Inspector has stopped</div>'
+    '<div>Your work is saved. You can close this tab.</div>'
+    '<div class="faint">Start it again from the NDT Inspector shortcut.</div></div>\';'
 )
 
 
@@ -228,18 +229,14 @@ async def stop_app():
 
 
 def quit_button():
-    """Header button that stops the app after a confirmation."""
+    """Button that stops the app after a confirmation."""
     def _confirm():
-        with new_dialog() as dlg, ui.card().style("padding:24px;min-width:340px"):
-            ui.label("Quit NDT Inspector?").style(
-                "font-size:1.2rem;font-weight:600;color:var(--c-text)")
-            ui.label("Everything is saved. Open the app again from its shortcut.").style(
-                "color:var(--c-muted);margin:8px 0 16px")
-            with ui.row().classes("w-full justify-end gap-2"):
-                ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
-                ui.button("Quit", icon="power_settings_new", on_click=stop_app).props(
-                    "unelevated no-caps color=red")
+        with new_dialog() as dlg, ui.card().classes("dlg"):
+            div("dlg-title", text="Quit NDT Inspector?")
+            div("dlg-text", text="Everything is saved. Open the app again from its shortcut.")
+            with div("dlg-actions"):
+                button("Cancel", dlg.close, kind="ghost")
+                button("Quit", stop_app, kind="danger-solid", icon="power_settings_new")
         dlg.open()
 
-    ui.button(icon="power_settings_new", on_click=_confirm).props("flat dense round").style(
-        "color:rgba(255,255,255,.8)").tooltip("Quit NDT Inspector")
+    button(icon="power_settings_new", kind="icon ghost", on_click=_confirm, tooltip="Quit NDT Inspector")

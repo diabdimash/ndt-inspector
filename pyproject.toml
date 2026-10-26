@@ -43,7 +43,7 @@ ignore = [
 "main.py" = ["BLE001"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["core", "export", "views", "models", "ui_common", "ui_styles", "version", "app"]
+known-first-party = ["core", "export", "services", "views", "models", "ui_common", "version", "app"]
 
 [tool.mypy]
 python_version = "3.13"
@@ -64,7 +64,7 @@ testpaths = ["tests"]
 addopts = "-q"
 
 [tool.coverage.run]
-source = ["core", "export", "models", "views"]
+source = ["core", "export", "services", "models", "views", "ui_common", "app"]
 omit = ["tests/*"]
 
 [tool.coverage.report]

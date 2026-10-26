@@ -9,7 +9,7 @@ from typing import Any
 from nicegui import app, background_tasks, ui
 
 from core import update_config, updater
-from ui_common import new_dialog, notify
+from ui_common import button, div, new_dialog, notify, span
 from version import __version__ as VERSION
 
 log = logging.getLogger(__name__)
@@ -49,24 +49,17 @@ def update_banner():
         info = _cache["info"]
         if not info or info.version in _dismissed:
             return
-        with ui.element("div").style(
-            "display:flex;align-items:center;gap:12px;flex-wrap:wrap;"
-            "background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;"
-            "padding:10px 16px;margin:0 0 12px 0"
-        ):
-            ui.icon("system_update").style("font-size:24px;color:#1d4ed8")
-            with ui.element("div").style("flex:1;min-width:220px"):
-                ui.label(f"Version {info.version} is available").style(
-                    "font-weight:600;color:#1e3a8a;font-size:1.02rem")
-                ui.label(f"You have {VERSION}." + (f" {info.notes}" if info.notes else "")).style(
-                    "color:#334155;font-size:.92rem")
+        with div("banner"):
+            ui.icon("system_update")
+            with div("spacer"):
+                span(f"Version {info.version} is available. ", "text-weight-medium")
+                span(f"You have {VERSION}." + (f" {info.notes}" if info.notes else ""), "muted")
+
             def _later():
                 _dismissed.add(info.version)
                 banner.refresh()
-            ui.button("Later", on_click=_later).props("flat no-caps color=grey-8")
-            ui.button("Install & restart", icon="download",
-                      on_click=lambda: show_install_dialog(info)).props(
-                "unelevated no-caps color=primary")
+            button("Later", _later, kind="ghost")
+            button("Install & restart", lambda: show_install_dialog(info), kind="primary", icon="download")
 
     banner()
 
@@ -86,7 +79,8 @@ async def check_now(banner):
     info, error = await get_update(force=True)
     if info:
         _dismissed.discard(info.version)
-        banner.refresh()
+        if banner is not None:
+            banner.refresh()
         notify(f"Version {info.version} is available", "info")
     elif error:
         notify(f"Could not check for updates: {error}", "warning")
@@ -97,24 +91,20 @@ async def check_now(banner):
 def show_install_dialog(info: updater.UpdateInfo):
     reason = updater.can_install()
 
-    with new_dialog(persistent=True) as dlg, ui.card().style(
-        "width:520px;max-width:95vw;padding:24px"
-    ):
-        ui.label(f"Update to {info.version}").style(
-            "font-size:1.25rem;font-weight:600;color:var(--c-text)")
+    with new_dialog(persistent=True) as dlg, ui.card().classes("dlg wide"):
+        div("dlg-title", text=f"Update to {info.version}")
 
         if reason:
-            ui.label(reason).style("color:var(--c-muted);margin:10px 0")
-            ui.link("Download it manually", update_config.RELEASES_PAGE, new_tab=True)
-            with ui.row().classes("w-full justify-end"):
-                ui.button("Close", on_click=dlg.close).props("flat no-caps")
+            div("dlg-text", text=reason)
+            ui.link("Download it manually", update_config.RELEASES_PAGE, new_tab=True).classes("link")
+            with div("dlg-actions"):
+                button("Close", dlg.close, kind="ghost")
             dlg.open()
             return
 
         size_mb = info.size / 1024 / 1024
-        status = ui.label(f"Downloading {size_mb:.0f} MB…").style(
-            "color:var(--c-muted);margin:10px 0 6px 0")
-        bar = ui.linear_progress(value=0, show_value=False).props("rounded size=10px")
+        status = div("dlg-text", text=f"Downloading {size_mb:.0f} MB…")
+        bar = ui.linear_progress(value=0, show_value=False).props("rounded size=8px color=primary")
         progress = {"done": 0}
         cancel = threading.Event()
 
@@ -122,13 +112,12 @@ def show_install_dialog(info: updater.UpdateInfo):
             bar.value = progress["done"] / info.size if info.size else 0
         timer = ui.timer(0.25, _tick)
 
-        with ui.row().classes("w-full justify-end gap-2").style("margin-top:16px"):
+        with div("dlg-actions").classes("q-mt-md"):
             def _cancel():
                 cancel.set()          # stops the download; it does not run on
                 dlg.close()           # in the background after the dialog closes
-            cancel_btn = ui.button("Cancel", on_click=_cancel).props("flat no-caps")
-            install_btn = ui.button("Install & restart", icon="restart_alt").props(
-                "unelevated no-caps color=primary")
+            cancel_btn = button("Cancel", _cancel, kind="ghost")
+            install_btn = button("Install & restart", kind="primary", icon="restart_alt")
             install_btn.disable()
 
     dlg.open()
@@ -144,7 +133,7 @@ def show_install_dialog(info: updater.UpdateInfo):
             log.exception("Update download failed")
             timer.cancel()
             status.text = f"Download failed: {e}"
-            status.style("color:var(--c-fail)")
+            status.classes("c-fail")
             return
         timer.cancel()
         bar.value = 1
@@ -159,7 +148,7 @@ def show_install_dialog(info: updater.UpdateInfo):
             except Exception as e:
                 log.exception("Starting the update failed")
                 status.text = f"Could not start the update: {e}"
-                status.style("color:var(--c-fail)")
+                status.classes("c-fail")
                 cancel_btn.enable()
                 return
             status.text = "Updating… you can close this browser tab."

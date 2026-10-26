@@ -7,13 +7,15 @@ scans of riser pipe joints (Main Tube, Choke/Kill and Booster lines). Built on
 
 ## What it does
 
-1. **Upload** CSV or `.xlsx` grids. Instrument metadata is skipped, the header
+1. **Add files**: drop CSV or `.xlsx` grids, check the pipe type read from
+   each file name, then confirm. Instrument metadata is skipped, the header
    row (including `mm` labels) and the position index column are detected.
 2. **Classify** every cell: empty/zero, negative, above 120 % of nominal, or
    below a user-set minimum. Quality % = valid cells ÷ total cells:
    ≥ 90 % GOOD, ≥ 80 % WARNING, otherwise FAIL.
-3. **Review** below-minimum cells against the A-scan waveform (draggable
-   front/back cursors give a thickness) and mark them *Real* or *Not real*.
+3. **Review** below-minimum cells in the review queue: each cell's A-scan
+   waveform (draggable front/back cursors give a thickness) and two buttons,
+   *Real* or *Not real* (keys R / N), that save and move to the next cell.
    A cell confirmed **Real** is a true thin-wall reading: it counts as valid
    data and is reported separately as "confirmed real".
 4. **Store** everything in SQLite at `%LOCALAPPDATA%\NDTInspector\data.db`
@@ -25,7 +27,7 @@ scans of riser pipe joints (Main Tube, Choke/Kill and Booster lines). Built on
 
 - **Start:** double-click `NDT Inspector.exe` (or a shortcut to it). There
   is no console window; the app opens in the default browser.
-- **Stop:** click the power button in the app header, or just close the
+- **Stop:** click the power button at the bottom of the sidebar, or just close the
   browser tab. The app stops by itself about 20 seconds after the last tab
   closes. Reloading the page is fine.
 - **Starting it again while it runs** opens the running copy instead of a
@@ -61,7 +63,7 @@ Then open <http://localhost:8090>. Before pushing, run the same checks CI runs:
 ```
 
 ```bash
-.venv\Scripts\python -m mypy core export models.py views app.py main.py release.py build_app.py ui_common.py tools
+.venv\Scripts\python -m mypy core export services models.py views app.py main.py release.py build_app.py ui_common.py tools
 ```
 
 ```bash
@@ -149,6 +151,11 @@ to download the update manually instead.
 
 ## Layout
 
+Three layers: the screens (`views/`) call the application services
+(`services/`), which use the engine (`core/`) and reports (`export/`). Screens
+never touch the database directly (a test enforces this), and their looks
+come from one stylesheet, `assets/app.css`.
+
 | Path | Purpose |
 |---|---|
 | `core/grid_parser.py` | CSV/XLSX → grid + position labels |
@@ -157,9 +164,17 @@ to download the update manually instead.
 | `core/paths.py` | Where app data lives |
 | `core/ascan.py` | Indexes multi-GB A-scan TXT files, reads waveforms |
 | `core/presets.py` | Manufacturer nominal thicknesses, pipe-type detection |
-| `models.py` | `FileAnalysis`, `PageState` |
-| `views/` | NiceGUI pages and dialogs |
-| `export/` | Excel and PDF reports |
+| `models.py` | `FileAnalysis` and stats conversion (pure data, no database) |
+| `services/` | What the screens can do: sessions, files, reviews, presets, reports |
+| `views/shell.py` | Page frame: sidebar and the screen area |
+| `views/sessions.py`, `session.py` | Sessions list; a session's files, summary and bulk settings |
+| `views/file_panel.py` | File record panel: settings, composition, wall map, problems, history |
+| `views/review.py`, `waveform.py` | A-scan review queue and the interactive waveform |
+| `views/upload.py`, `settings.py` | Add files; models, updates, data, about |
+| `views/state.py` | Per-tab UI state and the one-change-at-a-time guard |
+| `ui_common.py` | Small UI building blocks (buttons, chips, bars, dialogs) |
+| `assets/app.css` | The stylesheet |
+| `export/` | Excel and PDF reports, A-scan SVGs |
 | `build_app.py` | Cython + PyInstaller build with self-test |
 | `core/updater.py` | Update check, signed manifest, download, swap |
 | `views/updates.py` | Update banner and install dialog |

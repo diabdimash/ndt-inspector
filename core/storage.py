@@ -362,7 +362,8 @@ def list_sessions() -> list[dict]:
                AVG(f.quality_pct) AS avg_quality,
                SUM(CASE WHEN f.status='good' THEN 1 ELSE 0 END) AS good_count,
                SUM(CASE WHEN f.status='warning' THEN 1 ELSE 0 END) AS warn_count,
-               SUM(CASE WHEN f.status='fail' THEN 1 ELSE 0 END) AS fail_count
+               SUM(CASE WHEN f.status='fail' THEN 1 ELSE 0 END) AS fail_count,
+               SUM(f.below_minimum) AS below_min
         FROM sessions s
         LEFT JOIN files f ON f.session_id = s.id
         GROUP BY s.id
@@ -380,6 +381,7 @@ def list_sessions() -> list[dict]:
             "good_count":   r["good_count"] or 0,
             "warn_count":   r["warn_count"] or 0,
             "fail_count":   r["fail_count"] or 0,
+            "below_min":    r["below_min"] or 0,
         }
         for r in rows
     ]

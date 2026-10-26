@@ -32,8 +32,14 @@ def selftest() -> int:
     from core import ascan, calculate_cleanliness, parse_file, presets, storage  # noqa: F401  (import check)
     from export import export_to_excel, export_to_pdf
     from models import FileAnalysis
+    from services import files, reports, reviews, sessions, system  # noqa: F401  (import check)
+    from services import presets as service_presets  # noqa: F401  (import check)
 
     base = Path(getattr(sys, "_MEIPASS", BASE_DIR))
+    css = base / "assets" / "app.css"
+    if not css.is_file() or ".sidebar" not in css.read_text(encoding="utf-8"):
+        print(f"selftest: stylesheet missing at {css}")
+        return 1
     gf = parse_file(str(base / "samples" / "sample_BR_issues.csv"))
     if not gf.is_valid:
         print(f"selftest: sample parse failed: {gf.error}")

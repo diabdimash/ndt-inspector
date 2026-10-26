@@ -260,3 +260,9 @@ def add_manufacturer(presets: dict, name: str) -> None:
 def delete_manufacturer(presets: dict, name: str) -> None:
     if name in presets and name not in BUILT_IN_MANUFACTURERS:
         del presets[name]
+
+
+def reset_manufacturer(presets: dict, name: str) -> None:
+    """Put a built-in model back to the values it ships with."""
+    if name in BUILT_IN_MANUFACTURERS:
+        presets[name] = copy.deepcopy(_DEFAULT_PRESETS[name])

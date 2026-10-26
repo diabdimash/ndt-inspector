@@ -1,0 +1,130 @@
+"""Per-tab UI state and the busy guard shared by the screens."""
+
+import asyncio
+from collections.abc import Callable
+
+from models import FileAnalysis, sort_key
+from services import presets as preset_service
+from services import sessions as session_service
+from ui_common import notify
+
+# Screens, by the name state.go() takes
+VIEWS = ("sessions", "session", "upload", "review", "settings")
+
+
+class PageState:
+    def __init__(self):
+        self.files: list[FileAnalysis] = []
+        self.presets: dict = preset_service.load()
+        models = preset_service.get_manufacturers(self.presets)
+        self.manufacturer: str = models[0] if models else "MR-6"
+        self.sort_col: str = "filename"
+        self.sort_asc: bool = True
+        self.session_id: str = ""
+        self.session_name: str = ""
+        self.view: str = "sessions"
+        self.busy: bool = False   # a change to files is running
+        self.review_file_id: int | None = None
+        self.settings_tab: str = "models"
+        self.uploads: list = []   # UploadPreviews waiting for confirmation
+        # Page-level element that hosts dialogs, outside every refreshable
+        # area (set by the shell)
+        self.dialog_host = None
+        self.banner = None        # update banner (set by the shell)
+        self._navigate: Callable[[], object] | None = None
+        self._refresh_nav: Callable[[], object] | None = None
+
+    # ── Navigation ──────────────────────────────────────────────────
+    def bind(self, navigate: Callable[[], object], refresh_nav: Callable[[], object] | None = None) -> None:
+        self._navigate = navigate
+        self._refresh_nav = refresh_nav
+
+    def go(self, view: str) -> None:
+        if view not in VIEWS:
+            raise ValueError(view)
+        self.view = view
+        if self._navigate:
+            self._navigate()
+
+    def redraw(self) -> None:
+        if self._navigate:
+            self._navigate()
+
+    def refresh_nav(self) -> None:
+        """Redraw only the sidebar (e.g. its open-review count)."""
+        if self._refresh_nav:
+            self._refresh_nav()
+
+    # ── Session ─────────────────────────────────────────────────────
+    def open_session(self, session_id: str) -> bool:
+        loaded = session_service.load(session_id)
+        if loaded is None:
+            return False
+        self.session_id = loaded.id
+        self.session_name = loaded.name
+        self.manufacturer = loaded.manufacturer or self.manufacturer
+        self.files = loaded.files
+        self.review_file_id = None
+        self.uploads = []
+        return True
+
+    def close_session(self) -> None:
+        self.session_id = ""
+        self.session_name = ""
+        self.files = []
+        self.review_file_id = None
+        self.uploads = []
+
+    def file_by_id(self, file_id: int | None) -> FileAnalysis | None:
+        return next((f for f in self.files if f.file_id == file_id), None)
+
+    # ── File table ──────────────────────────────────────────────────
+    def sorted_files(self) -> list[FileAnalysis]:
+        return sorted(self.files, key=lambda f: sort_key(f, self.sort_col), reverse=not self.sort_asc)
+
+    def sort_by(self, column: str) -> None:
+        if self.sort_col == column:
+            self.sort_asc = not self.sort_asc
+        else:
+            self.sort_col, self.sort_asc = column, True
+
+    @property
+    def sel_count(self) -> int:
+        return sum(1 for f in self.files if f.selected)
+
+    @property
+    def sel_files(self) -> list[FileAnalysis]:
+        return [f for f in self.files if f.selected]
+
+    @property
+    def all_sel(self) -> bool:
+        return len(self.files) > 0 and all(f.selected for f in self.files)
+
+    def targets(self) -> list[FileAnalysis]:
+        """The selected files, or every file if none is selected."""
+        return list(self.sel_files or self.files)
+
+
+async def run_busy(button, work, *args):
+    """Run blocking ``work`` in a thread while ``button`` shows a spinner."""
+    if button is not None:
+        button.props("loading")
+    try:
+        return await asyncio.to_thread(work, *args)
+    finally:
+        if button is not None and not button.is_deleted:
+            button.props(remove="loading")
+
+
+async def exclusive(state: PageState, button, work) -> bool:
+    """Like run_busy, but only one file-changing operation runs at a time, so
+    two of them can never interleave their writes. False if one was running."""
+    if state.busy:
+        notify("Please wait until the current change has finished", "warning")
+        return False
+    state.busy = True
+    try:
+        await run_busy(button, work)
+        return True
+    finally:
+        state.busy = False

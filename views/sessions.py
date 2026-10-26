@@ -1,209 +1,191 @@
-"""Sessions list view."""
+"""Sessions screen: every session as a table row."""
 
-import html
 from datetime import datetime
 
 from nicegui import ui
 
-from core.presets import get_manufacturers
-from core.storage import (
-    create_session,
-    delete_session,
-    get_data_dir,
-    list_sessions,
-    rename_session,
+from services import presets as preset_service
+from services import sessions as session_service
+from services import system
+from ui_common import (
+    button,
+    chip,
+    confirm,
+    div,
+    field,
+    fmt_when,
+    marker,
+    new_dialog,
+    notify,
+    quality_bar,
+    span,
 )
-from ui_common import gap, new_dialog, notify
-from views.dialogs import show_presets_dialog
+from views.state import PageState
+
+_SORTS = {"updated": "Last updated", "created": "Newest first", "name": "Name", "files": "Most files"}
+_COLUMNS = [("Name", ""), ("Model", ""), ("Files", "r"), ("Avg quality", ""), ("Status", ""),
+            ("Below min", "r"), ("Updated", ""), ("Created", ""), ("", "w-act")]
 
 
-def sessions_view(state, body_refresh):
+def _default_name() -> str:
+    return f"Session {datetime.now().strftime('%b %d %H:%M')}"
 
-    all_sessions = list_sessions()
 
-    # ── Header ───────────────────────────────────────────────────────
-    with ui.row().classes("w-full items-center justify-between"):
-        with ui.row().classes("items-center gap-3"):
-            ui.icon("folder_open").style("font-size:26px;color:var(--c-primary);opacity:.65")
-            ui.label("Sessions").style(
-                "font-size:1.35rem;font-weight:700;color:var(--c-primary);letter-spacing:-.3px"
-            )
-        with ui.row().classes("gap-2"):
-            ui.button("Manage Presets", icon="settings",
-                      on_click=lambda: show_presets_dialog(state, on_close=body_refresh.refresh)).props(
-                "outline dense color=grey-8 no-caps"
-            ).style("min-width:148px")
+def th(text: str, cls: str = ""):
+    with ui.element("th").classes(cls) as el:
+        if text:
+            span(text, "")
+    return el
 
-            def _new():
-                with new_dialog(state.dialog_host) as new_dlg, ui.card().style(
-                    "padding:28px 32px;min-width:440px;border-radius:12px"
-                ):
-                    ui.label("New Session").style(
-                        "font-size:1.4rem;font-weight:700;color:var(--c-text)"
-                    )
-                    gap(12)
-                    new_name = ui.input(
-                        label="Session name",
-                        value=f"Session {datetime.now().strftime('%b %d %H:%M')}",
-                    ).props("outlined").style("width:100%;font-size:1rem")
-                    gap(8)
-                    models = get_manufacturers(state.presets)
-                    new_mfr = ui.select(
-                        models,
-                        value=state.manufacturer if state.manufacturer in models else
-                        (models[0] if models else None),
-                        label="Manufacturer",
-                    ).props("outlined").style("width:100%;font-size:1rem")
-                    gap(16)
-                    with ui.row().classes("w-full justify-end gap-3"):
-                        ui.button("Cancel", on_click=new_dlg.close).props(
-                            "flat no-caps"
-                        ).style("font-size:1rem")
-                        def _create():
-                            name = new_name.value.strip() or f"Session {datetime.now().strftime('%b %d %H:%M')}"
-                            mfr = new_mfr.value
-                            state.files.clear()
-                            state.manufacturer = mfr
-                            state.session_id = create_session(name, mfr)
-                            state.session_name = name
-                            state.view = "inspector"
-                            new_dlg.close()
-                            body_refresh.refresh()
-                        ui.button("Create", icon="add", on_click=_create).props(
-                            "unelevated color=primary no-caps"
-                        ).style("font-size:1rem;padding:6px 20px")
-                new_dlg.open()
-            ui.button("New Session", icon="add", on_click=_new).props(
-                "unelevated dense color=primary no-caps"
-            ).style("min-width:148px")
 
-    gap(16)
+def new_session_dialog(state: PageState) -> None:
+    with new_dialog(state.dialog_host) as dlg, ui.card().classes("dlg wide"):
+        div("dlg-title", text="New session")
+        with div("dlg-body"):
+            with ui.element("label").classes("field-label"):
+                span("Name", "muted")
+                name = field(ui.input(value=_default_name()), "w-full", "fld-lg").mark("new-session-name")
+            models = preset_service.get_manufacturers(state.presets)
+            with ui.element("label").classes("field-label"):
+                span("Model", "muted")
+                start = state.manufacturer if state.manufacturer in models else (models[0] if models else None)
+                model = field(ui.select(models, value=start), "w-full", "fld-lg")
+        with div("dlg-actions"):
+            button("Cancel", dlg.close, kind="ghost")
 
-    # ── Summary bar ──────────────────────────────────────────────────
-    if all_sessions:
-        total_files = sum(s["file_count"] for s in all_sessions)
-        mfrs = set(s["manufacturer"] for s in all_sessions if s["manufacturer"])
-        with ui.element("div").classes("sess-summary"):
-            for val, lbl in [
-                (str(len(all_sessions)), "Sessions"),
-                (str(total_files), "Total Files"),
-                (", ".join(sorted(mfrs)) if mfrs else "—", "Manufacturers"),
-            ]:
-                with ui.element("div").classes("sess-summary-item"):
-                    ui.html(f'<span class="val">{html.escape(val)}</span>')
-                    ui.html(f'<span class="lbl">{lbl}</span>')
+            def _create():
+                sid = session_service.create(name.value or _default_name(), model.value)
+                dlg.close()
+                state.open_session(sid)
+                state.go("session")
+            button("Create", _create, kind="primary")
+    dlg.open()
 
-    # ── Empty state ──────────────────────────────────────────────────
-    if not all_sessions:
-        with ui.element("div").classes("card empty-state"):
-            ui.icon("content_paste_search", size="70px").style("color:var(--c-muted)")
-            gap(12)
-            ui.label("No sessions yet").style("font-size:1.05rem;font-weight:600;color:var(--c-text)")
-            ui.label("Create a new session to start uploading and analysing UT scan data.").style(
-                "font-size:1.13rem;color:var(--c-muted);max-width:360px;margin:4px auto 0"
-            )
+
+def rename_dialog(state: PageState, session_id: str, current: str) -> None:
+    with new_dialog(state.dialog_host) as dlg, ui.card().classes("dlg wide"):
+        div("dlg-title", text="Rename session")
+        with div("dlg-body"):
+            name = field(ui.input(value=current), "w-full", "fld-lg").mark("rename-input")
+        with div("dlg-actions"):
+            button("Cancel", dlg.close, kind="ghost")
+
+            def _save():
+                if not session_service.rename(session_id, name.value):
+                    notify("Enter a name", "warning")
+                    return
+                if session_id == state.session_id:
+                    state.session_name = name.value.strip()
+                dlg.close()
+                state.redraw()
+            button("Save", _save, kind="primary")
+    dlg.open()
+
+
+def sessions_view(state: PageState) -> None:
+    rows = session_service.list_sessions()
+    query = {"text": "", "sort": "updated"}
+
+    with div("topbar"):
+        ui.icon("folder_open").classes("muted")
+        div("h1", text="Sessions")
+        div("spacer")
+        button("New session", lambda: new_session_dialog(state), kind="primary", icon="add")
+
+    if not rows:
+        with div("empty"):
+            ui.icon("content_paste_search")
+            div("empty-title", text="No sessions yet")
+            div(text="Create a session, then add CSV or Excel thickness grids to it.")
+            button("New session", lambda: new_session_dialog(state), kind="primary", icon="add")
         return
 
-    # ── Search + Sort ────────────────────────────────────────────────
-    search_term = {"val": ""}
-    sort_key = {"val": "newest"}
+    with div("toolbar"):
+        span("All sessions", "text-weight-medium")
+        count_label = span(str(len(rows)), "muted")
+        div("spacer")
+        search = field(ui.input(placeholder="Search sessions"), "w-lg").props(
+            'clearable aria-label="Search sessions"').mark("session-search")
+        sort = field(ui.select(_SORTS, value="updated"), "w-md").props('aria-label="Sort sessions"')
 
     @ui.refreshable
-    def session_list():
-        term = search_term["val"].strip().lower()
-        filtered = all_sessions
-        if term:
-            filtered = [s for s in all_sessions
-                        if term in (s.get("name") or s["session_id"]).lower()
-                        or term in s.get("manufacturer", "").lower()]
-
-        sk = sort_key["val"]
-        if sk == "newest":
-            filtered = sorted(filtered, key=lambda s: s["saved_at"] or "", reverse=True)
-        elif sk == "oldest":
-            filtered = sorted(filtered, key=lambda s: s["saved_at"] or "")
-        elif sk == "name":
-            filtered = sorted(filtered, key=lambda s: (s.get("name") or s["session_id"]).lower())
-        elif sk == "files":
-            filtered = sorted(filtered, key=lambda s: s["file_count"], reverse=True)
-
-        if not filtered:
-            ui.label("No sessions match your search.").style("color:var(--c-muted);padding:24px 0;font-size:1.13rem")
+    def table():
+        term = query["text"].strip().lower()
+        shown = [r for r in rows if not term or term in r.display_name.lower()
+                 or term in r.manufacturer.lower()]
+        key = {
+            "updated": lambda r: r.updated_at, "created": lambda r: r.created_at,
+            "name": lambda r: r.display_name.lower(), "files": lambda r: r.file_count,
+        }[query["sort"]]
+        shown.sort(key=key, reverse=query["sort"] != "name")
+        count_label.text = f"{len(shown)} of {len(rows)}" if term else str(len(rows))
+        if not shown:
+            div("empty", text="No sessions match your search.")
             return
+        with div("tbl-wrap"), ui.element("table").classes("tbl sessions"):
+            with ui.element("thead"), ui.element("tr"):
+                for h, cls in _COLUMNS:
+                    th(h, cls)
+            with ui.element("tbody"):
+                for r in shown:
+                    _session_row(state, r)
 
-        for sess in filtered:
-            sid = sess["session_id"]
-            name = sess.get("name") or f"Session {sid[:8]}"
-            ts_raw = sess["saved_at"][:16].replace("T", " ") if sess["saved_at"] else ""
-            fc = sess["file_count"]
-            mfr = sess["manufacturer"]
-            is_cur = sid == state.session_id
+    search.on_value_change(lambda e: (query.update(text=e.value or ""), table.refresh()))
+    sort.on_value_change(lambda e: (query.update(sort=e.value or "updated"), table.refresh()))
+    table()
+    total_files = sum(r.file_count for r in rows)
+    div("footnote", text=f"{len(rows)} sessions · {total_files} files · Data: {system.data_dir()}")
 
-            with ui.element("div").classes("sess-card" + (" active" if is_cur else "")):
-                with ui.row().classes("w-full items-center justify-between"):
-                    with ui.row().classes("items-center gap-2").style("flex:1;min-width:0"):
-                        name_inp = ui.input(value=name).props("dense borderless").classes(
-                            "sess-name-input").style("max-width:280px;flex:0 1 auto")
-                        def _on_rename(s, inp, cur):
-                            new_n = (inp.value or "").strip()
-                            # Only a real change counts: renaming bumps the
-                            # session's "last updated" time and list order.
-                            if new_n and new_n != cur["name"]:
-                                rename_session(s, new_n)
-                                cur["name"] = new_n
-                                if s == state.session_id: state.session_name = new_n
-                            elif not new_n:
-                                inp.value = cur["name"]
-                        name_inp.on("blur", lambda _, s=sid, inp=name_inp, cur={"name": name}:
-                                    _on_rename(s, inp, cur))
-                        if is_cur:
-                            ui.html('<span class="badge" style="background:var(--c-accent);color:#fff;font-size:.58rem;padding:2px 8px">ACTIVE</span>')
 
-                    with ui.element("div").classes("sess-meta"):
-                        for ico, txt in [("description", f"{fc} file{'s' if fc != 1 else ''}"),
-                                         ("precision_manufacturing", mfr), ("schedule", ts_raw)]:
-                            with ui.element("span").classes("sess-meta-item"):
-                                ui.icon(ico).style("font-size:15px")
-                                ui.label(txt)
+def _session_row(state: PageState, r: session_service.SessionRow) -> None:
+    def _open():
+        if state.open_session(r.id):
+            state.go("session")
+        else:
+            notify("This session no longer exists", "warning")
+            state.redraw()
 
-                    with ui.row().classes("gap-1 items-center").style("flex-shrink:0"):
-                        def _open(s=sid):
-                            if state.restore(s):
-                                state.view = "inspector"; body_refresh.refresh()
-                            else: notify("Failed to load session", "negative")
-                        ui.button("Open", icon="login", on_click=_open).props("flat dense color=primary no-caps")
+    def _delete():
+        session_service.delete(r.id)
+        if r.id == state.session_id:
+            state.close_session()
+        notify(f'Deleted "{r.display_name}"', "info")
+        state.redraw()
 
-                        def _confirm_del(s=sid, n=name, cur=is_cur):
-                            with new_dialog(state.dialog_host) as cd, ui.card().style("padding:24px;min-width:340px"):
-                                ui.label("Delete Session").style("font-size:1.25rem;font-weight:600;color:var(--c-text)")
-                                ui.label(f'Permanently delete "{n}"?').style("font-size:.88rem;color:var(--c-muted);margin:8px 0 16px")
-                                with ui.row().classes("w-full justify-end gap-2"):
-                                    ui.button("Cancel", on_click=cd.close).props("flat dense no-caps")
-                                    def _do_del(ss=s, cc=cur):
-                                        delete_session(ss)
-                                        if cc: state.files.clear(); state.session_id = ""; state.session_name = ""
-                                        cd.close(); body_refresh.refresh(); notify("Session deleted", "info")
-                                    ui.button("Delete", icon="delete", on_click=_do_del).props("flat dense color=red no-caps")
-                            cd.open()
-                        ui.button(icon="delete_outline", on_click=_confirm_del).props("flat dense round color=grey-6").tooltip("Delete session")
-
-        ui.html(f'<div class="sess-footer">Click a session name to rename it · Data stored in {get_data_dir()}</div>')
-
-    with ui.element("div").classes("sess-toolbar"):
-        search_input = ui.input(placeholder="Search sessions...").props("dense outlined clearable").style("flex:1;max-width:320px")
-        def _on_search(e):
-            search_term["val"] = e.value or ""
-            session_list.refresh()
-        search_input.on_value_change(_on_search)
-        ui.element("div").style("flex:1")
-        ui.label("Sort:").style("font-size:1.03rem;color:var(--c-muted)")
-        sort_select = ui.select(
-            {"newest": "Newest first", "oldest": "Oldest first", "name": "Name", "files": "Most files"},
-            value="newest",
-        ).props("dense outlined").style("min-width:130px")
-        def _on_sort(e):
-            sort_key["val"] = e.value or "newest"
-            session_list.refresh()
-        sort_select.on_value_change(_on_sort)
-
-    session_list()
+    with ui.element("tr").classes("picked" if r.id == state.session_id else ""):
+        with ui.element("td"):
+            with div("qbar", "cell-name").on("click", _open).mark(marker("session", r.display_name)):
+                div("avatar-sq", text=(r.display_name[:1] or "S").upper())
+                span(r.display_name)
+        with ui.element("td"):
+            chip(r.manufacturer or "—")
+        with ui.element("td").classes("r"):
+            span(str(r.file_count), "num")
+        with ui.element("td"):
+            if r.avg_quality is None:
+                span("—", "faint")
+            else:
+                quality_bar(r.avg_quality)
+        with ui.element("td"):
+            if r.file_count:
+                with div("chip-row"):
+                    for n, kind in [(r.good, "good"), (r.warning, "warning"), (r.fail, "fail")]:
+                        if n:
+                            chip(f"{n} {kind}", kind)
+            else:
+                span("—", "faint")
+        with ui.element("td").classes("r"):
+            span(str(r.below_min), "c-fail" if r.below_min else "faint")
+        with ui.element("td"):
+            span(fmt_when(r.updated_at), "muted")
+        with ui.element("td"):
+            span(fmt_when(r.created_at), "muted")
+        with ui.element("td").classes("w-act"):
+            with button(icon="more_horiz", kind="icon ghost", tooltip="More actions"), ui.menu():
+                ui.menu_item("Open", _open)
+                ui.menu_item("Rename…", lambda: rename_dialog(state, r.id, r.display_name)).mark(
+                    marker("rename", r.display_name))
+                ui.menu_item("Delete…", lambda: confirm(
+                    state.dialog_host, "Delete session",
+                    f'Permanently delete "{r.display_name}", its {r.file_count} files and their reviews?',
+                    "Delete", _delete)).mark(marker("delete", r.display_name))

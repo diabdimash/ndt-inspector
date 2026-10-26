@@ -1,0 +1,528 @@
+"""UI tests: every screen, driven by NiceGUI's simulated user."""
+
+import asyncio
+import math
+import re
+
+import pytest
+from conftest import SAMPLES
+from nicegui import ui
+from nicegui.elements.upload_files import SmallFileUpload
+from nicegui.testing.user_interaction import UserInteraction
+from nicegui.testing.user_simulation import user_simulation
+
+import core.storage as st
+from core import calculate_stats_fast, parse_file
+from services import files as file_service
+from services import presets as preset_service
+from services import sessions as session_service
+
+
+@pytest.fixture(autouse=True)
+def _no_update_check(monkeypatch):
+    monkeypatch.setenv("NDT_UPDATE_MANIFEST", "C:/no-such-dir/latest.json")
+
+
+def _run(scenario):
+    asyncio.run(scenario())
+
+
+def _ascan_for(grid_file, path):
+    """A synthetic A-scan file with one scan per grid cell: a front echo near
+    the start and a back echo one cell value deeper."""
+    vel, n, width_ns = 5920.0, 300, 6000.0
+    lines = ["// test", f"Velocity {vel:g} m/s", "Sample Rate 50,000,000 Hz", "Gate Start 0 ns",
+             f"Gate Width {width_ns:g} ns", f"Number of samples {n}"]
+    for r, row in enumerate(grid_file.grid_data):
+        for c, v in enumerate(row):
+            lines.append(f"X Position = {grid_file.col_labels[c]}, Y Position = {grid_file.row_labels[r]}")
+            th = v if isinstance(v, float) and 0 < v < 100 else 12.7
+            amps = []
+            for i in range(n):
+                d = width_ns * i / (n - 1) * vel / 2e6
+                a = 2 + 90 * math.exp(-((d - 0.6) / 0.3) ** 2) + 70 * math.exp(-((d - 0.6 - th) / 0.3) ** 2)
+                amps.append(min(a, 100.0))
+            for k in range(0, n, 20):
+                lines.append(", ".join(f"{a:.1f}" for a in amps[k:k + 20]))
+    path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+    return str(path)
+
+
+def _seed(tmp_path=None, ascan=False):
+    """A session with a Booster file (22 cells below its 12.65 mm minimum)
+    and a Choke/Kill file."""
+    presets = preset_service.load()
+    sid = session_service.create("Smoke session", "MR-6")
+    br = file_service.add_preview(sid, file_service.preview_upload(
+        "Joint12_BR.csv", (SAMPLES / "sample_BR_issues.csv").read_bytes()), "MR-6", presets)
+    file_service.set_minimum([br], 12.65)
+    file_service.add_preview(sid, file_service.preview_upload(
+        "Joint12_CK.csv", (SAMPLES / "sample_CK.csv").read_bytes()), "MR-6", presets)
+    if ascan:
+        gf = parse_file(str(SAMPLES / "sample_BR_issues.csv"))
+        file_service.set_ascan_path(br, _ascan_for(gf, tmp_path / "br_ascan.txt"))
+    return sid, br.file_id
+
+
+def _files(sid):
+    loaded = session_service.load(sid)
+    return {f.filename: f for f in loaded.files}
+
+
+async def _click(user, marker):
+    """Click the newest element with ``marker`` once it is there (closed
+    dialogs stay in the simulated page, so older matches may exist)."""
+    await user.should_see(marker=marker)
+    newest = max(user.find(marker=marker).elements, key=lambda e: e.id)
+    UserInteraction(user, {newest}, None).click()
+
+
+async def _set(user, marker, value):
+    el = user.find(marker=marker).elements.pop()
+    el.value = value
+    return el
+
+
+# ── Sessions ─────────────────────────────────────────────────────────────────
+
+def test_empty_install_creates_first_session():
+    import app
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("No sessions yet")
+            user.find(kind=ui.button, content="New session").click()
+            await user.should_see("Name")
+            await _set(user, "new-session-name", "Line 7 inspection")
+            user.find(kind=ui.button, content="Create").click()
+            await user.should_see("No files in this session yet")
+            await user.should_see("Line 7 inspection")
+    _run(scenario)
+    assert [r.name for r in session_service.list_sessions()] == ["Line 7 inspection"]
+
+
+def test_sessions_table_search_rename_and_delete():
+    import app
+    _sid, _ = _seed()
+    session_service.create("Other session", "HMF")
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("All sessions")    # the latest session is empty: stay on the list
+            await user.should_see("Other session")
+            await user.should_see("1 fail")
+            await _set(user, "session-search", "zzz")
+            await user.should_see("No sessions match your search.")
+            await _set(user, "session-search", "smoke")
+            await user.should_see("1 of 2")
+            await _set(user, "session-search", "")
+            await _click(user, "rename-Smoke_session")
+            await _set(user, "rename-input", "Renamed session")
+            user.find(kind=ui.button, content="Save").click()
+            await user.should_see("Renamed session")
+            await _click(user, "delete-Renamed_session")
+            await user.should_see("Delete session")
+            await _click(user, "confirm")
+            await user.should_see("Deleted")
+    _run(scenario)
+    names = {r.name for r in session_service.list_sessions()}
+    assert len(names) == 1
+
+
+# ── Session files ────────────────────────────────────────────────────────────
+
+def test_session_screen_shows_every_column_and_summary():
+    import app
+    _seed()
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            for text in ["Joint12_BR.csv", "Joint12_CK.csv", "75.3%", "95.2%", "Fail", "Good",
+                         "Average quality", "Below minimum", "Min thres.", "<Min", "High", "Empty",
+                         "113", "22", "12.65", "Applies to all 2 files"]:
+                await user.should_see(text)
+            user.find(kind=ui.label, content="Quality").click()     # sort by quality
+            await user.should_see("↑")
+    _run(scenario)
+
+
+def test_apply_preset_and_minimum_to_selected_files():
+    import app
+    sid, _ = _seed()
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_CK.csv")
+            boxes = sorted(user.find(kind=ui.checkbox).elements, key=lambda e: e.id)
+            boxes[2].value = True                              # Joint12_CK (rows sorted by name)
+            await user.should_see("Applies to the 1 selected file")
+            await user.should_see("1 selected")
+            pipe = user.find(marker="preset-pipe").elements.pop()
+            pipe.value = "Booster Line"
+            user.find(marker="apply-preset").click()
+            await user.should_see("Applied Booster Line to 1 file")
+            await _set(user, "bulk-min", 12.0)
+            user.find(marker="set-min").click()
+            await user.should_see("Minimum set to 12 mm for 1 file")
+    _run(scenario)
+    files = _files(sid)
+    assert files["Joint12_CK.csv"].pipe_type == "Booster Line"
+    assert files["Joint12_CK.csv"].nominal_in == 0.5
+    assert files["Joint12_CK.csv"].minimum_mm == 12.0
+    assert files["Joint12_BR.csv"].minimum_mm == 12.65
+
+
+def test_inline_minimum_edit_rescores_the_row():
+    import app
+    sid, _ = _seed()
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_BR.csv")
+            inp = await _set(user, "min-Joint12_BR.csv", 0)
+            user.find(marker="min-Joint12_BR.csv").trigger("blur")
+            await asyncio.sleep(0.3)
+            assert inp.value == 0
+            await user.should_see("90.0%")      # the 22 below-minimum cells count again
+    _run(scenario)
+    assert _files(sid)["Joint12_BR.csv"].minimum_mm == 0
+
+
+def test_delete_selected_file_after_confirming():
+    import app
+    sid, _ = _seed()
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_CK.csv")
+            boxes = sorted(user.find(kind=ui.checkbox).elements, key=lambda e: e.id)
+            boxes[2].value = True
+            await user.should_see("1 selected")
+            user.find(kind=ui.button, content="Delete").click()
+            await user.should_see("Delete files")
+            await _click(user, "confirm")
+            await user.should_see("Deleted 1 file")
+    _run(scenario)
+    assert set(_files(sid)) == {"Joint12_BR.csv"}
+
+
+def test_excel_and_pdf_downloads():
+    import app
+    _seed()
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_BR.csv")
+            user.find(kind=ui.button, content="PDF").click()
+            for _ in range(50):
+                if user.download.http_responses:
+                    break
+                await asyncio.sleep(0.1)
+            user.find(kind=ui.button, content="Excel").click()
+            await user.should_see("Excel report")
+            user.find(kind=ui.radio).elements.pop().value = "below_min"
+            user.find(kind=ui.button, content="Export").click()
+            for _ in range(80):
+                if len(user.download.http_responses) >= 2:
+                    break
+                await asyncio.sleep(0.1)
+            assert len(user.download.http_responses) == 2
+    _run(scenario)
+
+
+def test_model_change_is_saved():
+    import app
+    sid, _ = _seed()
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_BR.csv")
+            model = next(e for e in user.find(kind=ui.select).elements if e.value == "MR-6")
+            model.value = "HMF"
+            await asyncio.sleep(0.1)
+    _run(scenario)
+    assert session_service.load(sid).manufacturer == "HMF"
+
+
+# ── File panel ───────────────────────────────────────────────────────────────
+
+def test_file_panel_tabs_and_settings():
+    import app
+    sid, _ = _seed()
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_BR.csv")
+            user.find(marker="open-Joint12_BR.csv").click()
+            await user.should_see("Cell composition")
+            await user.should_see("Wall map")
+            await user.should_see("Review 22 cells")
+            user.find(marker="tab-problems").click()
+            await user.should_see("Empty / zero — 7 cells")
+            user.find(marker="tab-breakdown").click()
+            await user.should_see("below 80% of nominal")
+            user.find(marker="tab-history").click()
+            await user.should_see("No cell of this file has been reviewed yet.")
+            user.find(marker="tab-overview").click()
+            await user.should_see("Cell composition")
+            await _set(user, "panel-min", 12.645)
+            user.find(marker="panel-min").trigger("blur")
+            expected = calculate_stats_fast(parse_file(str(SAMPLES / "sample_BR_issues.csv")).grid_data,
+                                            12.7, 12.645).below_minimum
+            await user.should_see(f"Review {expected} cell")
+    _run(scenario)
+    assert _files(sid)["Joint12_BR.csv"].minimum_mm == 12.645
+
+
+# ── Review queue ─────────────────────────────────────────────────────────────
+
+def test_review_real_not_real_undo_and_keyboard(tmp_path):
+    import app
+    sid, fid = _seed(tmp_path, ascan=True)
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            user.javascript_rules[re.compile(r'.*getElementById\("svg-.*')] = \
+                lambda _: {"front": 200.0, "back": 4470.0, "thickness": 12.64}
+            await user.open("/")
+            await user.should_see("Joint12_BR.csv")
+            user.find(marker="nav-Review_queue").click()
+            await user.should_see("Cell 1 of 22")
+            await user.should_see("0 of 22 reviewed")
+            user.find(marker="decide-real").click()
+            await user.should_see("Cell 2 of 22")
+            await user.should_see("1 of 22 reviewed")
+            user.find(marker="decide-notreal").click()
+            await user.should_see("Cell 3 of 22")
+            user.find(kind=ui.button, content="Undo").click()
+            await user.should_see("1 of 22 reviewed")
+            await user.should_see("Cell 2 of 22")
+    _run(scenario)
+    reviews = st.get_cell_reviews(fid)
+    assert len(reviews) == 1
+    (rev,) = reviews.values()
+    assert rev["is_real"] is True and rev["calc_thickness_mm"] == 12.64
+    assert _files(sid)["Joint12_BR.csv"].stats.below_min_real == 1
+
+
+def test_review_asks_for_the_ascan_file(tmp_path):
+    import app
+    _sid, fid = _seed()
+    gf = parse_file(str(SAMPLES / "sample_BR_issues.csv"))
+    path = _ascan_for(gf, tmp_path / "late.txt")
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_BR.csv")
+            user.find(marker="nav-Review_queue").click()
+            await user.should_see("Choose the A-scan file for Joint12_BR.csv")
+            await _set(user, "ascan-path", f'"{path}"')
+            user.find(kind=ui.button, content="Use this file").click()
+            await user.should_see("Cell 1 of 22")
+    _run(scenario)
+    assert st.get_ascan_path(fid) == path
+
+
+def test_review_with_nothing_to_review():
+    import app
+    sid = session_service.create("No minimum", "MR-6")
+    file_service.add_preview(sid, file_service.preview_upload(
+        "Joint12_CK.csv", (SAMPLES / "sample_CK.csv").read_bytes()), "MR-6", preset_service.load())
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_CK.csv")
+            user.find(marker="nav-Review_queue").click()
+            await user.should_see("Nothing to review")      # no file has a minimum
+    _run(scenario)
+
+
+# ── Upload ───────────────────────────────────────────────────────────────────
+
+def test_upload_confirm_and_add():
+    import app
+    sid = session_service.create("Uploads", "MR-6")
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            user.find(marker="session-Uploads").click()
+            await user.should_see("No files in this session yet")
+            user.find(kind=ui.button, content="Add files").click()
+            await user.should_see("Drop thickness grids here")
+            uploader = user.find(marker="uploader").elements.pop()
+            await uploader.handle_uploads([
+                SmallFileUpload("Joint9_BR.csv", "text/csv", (SAMPLES / "sample_BR_issues.csv").read_bytes()),
+                SmallFileUpload("Joint9.csv", "text/csv", (SAMPLES / "sample_CK.csv").read_bytes()),
+                SmallFileUpload("notes.csv", "text/csv", b"just,some\ntext,here\n"),
+            ])
+            await user.should_see("Needs pipe type")
+            await user.should_see("Could not tell from the name")
+            await user.should_see("Will be skipped")
+            add = user.find(kind=ui.button, content="Add 1 file").elements.pop()
+            assert not add.enabled                        # a file still needs a pipe type
+            user.find(marker="pt-Joint9.csv").elements.pop().value = "Choke/Kill Line"
+            await user.should_see("Chosen by you")
+            user.find(kind=ui.button, content="Add 2 files").click()
+            await user.should_see("Added 2 files")
+    _run(scenario)
+    files = _files(sid)
+    assert set(files) == {"Joint9_BR.csv", "Joint9.csv"}
+    assert files["Joint9.csv"].pipe_type == "Choke/Kill Line"
+    assert files["Joint9_BR.csv"].pipe_type == "Booster Line"
+
+
+# ── Settings ─────────────────────────────────────────────────────────────────
+
+def test_settings_models_add_edit_delete_and_reset():
+    import app
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            user.find(marker="nav-Settings").click()
+            await user.should_see("Models & pipe types")
+            await user.should_see("File-name detection")
+            nom = await _set(user, "nom-BR-Standard", 0.55)
+            user.find(marker="nom-BR-Standard").trigger("blur")
+            await user.should_see("13.97")
+            assert preset_service.load()["MR-6"]["Booster Line"]["Standard"]["nominal_wall_in"] == 0.55
+            user.find(kind=ui.button, content="Reset to defaults").click()
+            await _click(user, "confirm")
+            await user.should_see("MR-6 reset to its standard values")
+            assert preset_service.load()["MR-6"]["Booster Line"]["Standard"]["nominal_wall_in"] == 0.5
+            assert nom is not None
+
+            user.find(kind=ui.button, content="New").click()
+            await _set(user, "new-model-name", "Custom-T")
+            user.find(kind=ui.button, content="Add").click()
+            await user.should_see("Added Custom-T")
+            await user.should_see("Delete Custom-T")
+            user.find(kind=ui.button, content="Delete Custom-T").click()
+            await user.should_see("Delete this model and its values?")
+            await _click(user, "confirm")
+            await user.should_see("Deleted Custom-T")
+            assert "Custom-T" not in preset_service.load()
+
+            for section, text in [("updates", "Installed version"), ("data", "Data folder"),
+                                  ("about", "Licence")]:
+                user.find(marker=f"settings-{section}").click()
+                await user.should_see(text)
+    _run(scenario)
+
+
+def test_model_in_use_cannot_be_deleted():
+    presets = preset_service.load()
+    assert preset_service.add_model(presets, "Custom-U") is None
+    session_service.create("uses it", "Custom-U")
+    assert "used by 1 session" in preset_service.delete_model(presets, "Custom-U")
+    assert "built in" in preset_service.delete_model(presets, "MR-6")
+
+
+# ── Updates and quitting ─────────────────────────────────────────────────────
+
+def test_update_banner_later_and_install_dialog(monkeypatch, tmp_path):
+    import app
+    from core import updater
+    from views import updates
+    info = updater.UpdateInfo(version="9.9.9", url=str(tmp_path / "x.zip"), sha256="0" * 64, size=1000,
+                              notes="Faster review.")
+
+    async def fake_get_update(force=False):
+        updates._cache["info"] = info
+        return info, None
+    monkeypatch.setattr(updates, "get_update", fake_get_update)
+    monkeypatch.setattr(updates, "_cache", {"at": 0.0, "info": None, "error": None})
+    monkeypatch.setattr(updates, "_dismissed", set())
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await asyncio.sleep(1.3)                      # the check runs a second after load
+            await user.should_see("Version 9.9.9 is available.")
+            await user.should_see("Faster review.")
+            user.find(kind=ui.button, content="Later").click()
+            await user.should_not_see("Version 9.9.9 is available.")
+            with user:
+                await updates.check_now(None)             # brings a dismissed version back
+                # Installing from source is refused with the reason and a link
+                updates.show_install_dialog(info)
+            await user.should_see("Update to 9.9.9")
+            await user.should_see("Updates install only in the packaged app")
+    _run(scenario)
+
+
+def test_check_now_reports_each_outcome(monkeypatch):
+    import app
+    from views import updates
+    results = iter([(None, "offline"), (None, None)])
+
+    async def fake_get_update(force=False):
+        return next(results)
+    monkeypatch.setattr(updates, "get_update", fake_get_update)
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            user.find(marker="nav-Settings").click()
+            await _click(user, "settings-updates")
+            await user.should_see("Installed version")
+            user.find(kind=ui.button, content="Check for updates now").click()
+            await user.should_see("Could not check for updates: offline")
+            user.find(kind=ui.button, content="Check for updates now").click()
+            await user.should_see("You have the latest version")
+    _run(scenario)
+
+
+def test_quit_asks_first(monkeypatch):
+    import app
+    from views import lifecycle
+    stopped = []
+
+    async def fake_stop():
+        stopped.append(True)
+    monkeypatch.setattr(lifecycle, "stop_app", fake_stop)
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            quit_btn = next(e for e in user.find(kind=ui.button).elements if e.props.get("icon") == "power_settings_new")
+            UserInteraction(user, {quit_btn}, None).click()
+            await user.should_see("Quit NDT Inspector?")
+            user.find(kind=ui.button, content="Cancel").click()
+    _run(scenario)
+    assert stopped == []
+
+
+def test_file_panel_ascan_section_and_history(tmp_path):
+    import app
+    from services import reviews as review_service
+    sid, _ = _seed(tmp_path, ascan=True)
+    fa = _files(sid)["Joint12_BR.csv"]
+    review_service.save(fa, review_service.queue(fa)[0].cell, False, None, None, 12.5)
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_BR.csv")
+            await _click(user, "open-Joint12_BR.csv")
+            await user.should_see("A-scan file")
+            user.find(kind=ui.button, content="Test").click()
+            await user.should_see("Indexed 150 A-scan positions")
+            await _click(user, "tab-history")
+            await user.should_see("Not real")
+            await user.should_see("measured 12.50 mm")
+            await _click(user, "tab-problems")
+            await user.should_see("Below minimum (not confirmed real) — 22 cells")
+    _run(scenario)

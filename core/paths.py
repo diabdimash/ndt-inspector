@@ -9,6 +9,7 @@ at every log-on and can corrupt it), so existing data is moved over once.
 
 import logging
 import os
+import re
 import shutil
 import sys
 import threading
@@ -32,7 +33,12 @@ def _move_from_roaming(local: Path, roaming: Path) -> None:
     if local == roaming or (local / "data.db").exists() or not (roaming / "data.db").exists():
         return
     try:
-        shutil.copytree(roaming, local, dirs_exist_ok=True)
+        # Downloaded updates are not data (and their deep paths can exceed
+        # MAX_PATH). The database goes last, so a copy that fails half way
+        # is retried on the next start instead of looking complete.
+        shutil.copytree(roaming, local, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("updates", "data.db"))
+        shutil.copy2(roaming / "data.db", local / "data.db")
         log.info("Moved app data from %s to %s", roaming, local)
     except OSError:
         log.exception("Could not copy app data from %s", roaming)
@@ -60,3 +66,9 @@ def get_data_dir() -> Path:
         p = Path(xdg) / "ndt_inspector"
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def safe_filename(name: str, default: str = "file", max_len: int = 80) -> str:
+    """Make a string safe to use as a Windows file name."""
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(name or "")).strip(" .")
+    return s[:max_len] or default

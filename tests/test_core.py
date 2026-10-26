@@ -138,30 +138,32 @@ def test_status_thresholds():
 def test_reopened_session_keeps_percentages_and_reviews():
     import core.storage as st
     import models
+    from services import files as file_service
+    from services import sessions as session_service
 
     gf = parse_file(str(SAMPLES / "sample_BR_issues.csv"))
     sid = st.create_session("t")
     fa = models.FileAnalysis(filename=gf.filename, grid_file=gf, manufacturer="MR-6",
                              pipe_type="Booster Line", joint_type="Standard",
                              nominal_in=0.5, minimum_mm=12.65)
-    fa.recalculate()
+    fa.stats = fa.compute_stats()
     fa.file_id = st.add_file(sid, gf.filename, gf.grid_data, gf.row_labels, gf.col_labels,
                              gf.rows, gf.cols, 1.0, nominal_in=0.5, minimum_mm=12.65,
                              stats=models.stats_to_dict(fa.stats))
 
     cell = calculate_cleanliness(gf.grid_data, 12.7, 12.65).below_min_cells[0]
     st.upsert_cell_review(fa.file_id, cell.row_idx, cell.col_idx, "r", "c", cell.value, True)
-    fa.recalculate_and_persist()
+    file_service.recalculate(fa)
 
-    state = models.PageState()
-    assert state.restore(sid)
-    s = state.files[0].stats
+    loaded = session_service.load(sid)
+    assert loaded is not None
+    s = loaded.files[0].stats
     assert s.below_min_real == 1
     assert s.below_minimum == 21
     assert s.below_minimum_pct == 14.0          # was exported as 0.0 before the fix
     assert s.empty_or_zero_pct > 0
 
-    d = state.files[0].to_export_dict()
+    d = loaded.files[0].to_export_dict()
     assert d["below_minimum_pct"] == 14.0
     assert d["below_min_real_count"] == 1
 

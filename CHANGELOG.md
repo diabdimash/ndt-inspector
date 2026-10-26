@@ -3,6 +3,43 @@
 All notable changes to NDT Inspector. Versions follow MAJOR.MINOR.PATCH;
 the version in `version.py` and the release tag must match.
 
+## 2.4.0
+
+A new look and a faster review. Data from 2.3 is used as it is.
+
+### Screens
+- New layout: a sidebar (sessions, review queue, settings, recent sessions,
+  quit) and full-width screens instead of stacked cards and pop-ups.
+- Sessions are a table: model, files, average quality, pass/fail counts,
+  cells below minimum, last change. Search, sort, rename and delete from a
+  row menu.
+- A session shows a summary strip (files, average and lowest quality,
+  status counts, valid cells, below minimum) above the file table. The table
+  keeps every column (type, nominal, quality, status, total, valid, empty,
+  high, below minimum with confirmed-real count, min, max, minimum
+  threshold) and adds a bar showing what each file's cells are.
+- Selecting files shows an action bar: review, export, delete.
+- A file opens in a panel on the right: settings, cell composition, a wall
+  map of the grid, the A-scan file, problem cells, breakdown, and the review
+  history.
+- Review queue: one cell at a time with its waveform; **Real** / **Not real**
+  (or R / N) saves and moves to the next open cell; Undo (U); J / K to move.
+  The cursors start where the grid reading puts the back wall.
+- Add files: files are checked before they are stored; a file whose name
+  does not say its pipe type must be given one, unreadable files are listed
+  and skipped.
+- Settings: models and pipe types (edit, add, delete, reset a built-in model
+  to its standard values), updates, data folder, about.
+
+### Code
+- Screens use a new service layer (`services/`) and never the database
+  directly; models no longer read or write the database.
+- All styling lives in `assets/app.css`; screens only attach classes.
+- Tests cover every screen with NiceGUI's simulated user; coverage rose from
+  62% to over 80%.
+- Moving data from the old roaming folder skips downloaded updates (their
+  long paths could make the move fail) and copies the database last.
+
 ## 2.3.0
 
 Everything found in the October 2026 code review. Data and settings move

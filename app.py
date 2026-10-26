@@ -1,8 +1,8 @@
 """
 NDT Data Quality Inspector
 
-Clean architecture — sessions, sortable table, preset management,
-detail dialogs, batch controls, export.
+Layers: ``views`` (screens) call ``services`` (application logic), which use
+``core`` (parsing, scoring, storage) and ``export`` (reports).
 """
 
 import logging
@@ -13,15 +13,11 @@ import webbrowser
 
 from nicegui import ui
 
-from core.storage import list_sessions, migrate_json_sessions
-from models import PageState
-from ui_styles import CUSTOM_CSS
+from services import sessions as session_service
+from ui_common import STYLESHEET
 from version import __version__ as VERSION
-from views import lifecycle
-from views.inspector import inspector_view
-from views.lifecycle import quit_button
-from views.sessions import sessions_view
-from views.updates import check_now, update_banner
+from views import lifecycle, shell
+from views.state import PageState
 
 log = logging.getLogger(__name__)
 
@@ -29,37 +25,17 @@ log = logging.getLogger(__name__)
 def create_page():
     state = PageState()
 
-    # Auto-restore most recent session
-    sessions = list_sessions()
-    if sessions:
-        state.restore(sessions[0]["session_id"])
+    # Reopen the most recent session
+    latest = session_service.latest_session_id()
+    if latest and state.open_session(latest):
         if state.files:
-            state.view = "inspector"
-
-    ui.add_head_html(CUSTOM_CSS)  # trusted stylesheet, kept out of the sanitised body
-
-    @ui.refreshable
-    def body():
-        if state.view == "sessions":
-            sessions_view(state, body)
+            state.view = "session"
         else:
-            inspector_view(state, body)
+            state.close_session()
 
-    with ui.element("div").classes("page-wrap"):
-        with ui.element("div").classes("app-header"):
-            ui.icon("assessment").style("font-size:28px;opacity:.85")
-            ui.html('<span class="title">NDT Data Quality Inspector</span>')
-            ui.html(f'<span class="ver">v{VERSION}</span>')
-            ui.element("div").style("flex:1")
-            check_btn = ui.button(icon="system_update").props("flat dense round").style(
-                "color:rgba(255,255,255,.8)").tooltip("Check for updates")
-            quit_button()
-
-        banner = update_banner()
-        check_btn.on_click(lambda: check_now(banner))
-
-        state.dialog_host = ui.element("div")
-        body()
+    ui.add_css(STYLESHEET.read_text(encoding="utf-8"))
+    ui.query("body").classes("ndt")
+    shell.build(state)
 
 
 def run():
@@ -92,7 +68,7 @@ def run():
 
     # One-time migration from old JSON sessions
     try:
-        n = migrate_json_sessions()
+        n = session_service.migrate_legacy()
         if n > 0:
             log.info("Migrated %d sessions from JSON to SQLite", n)
     except Exception:

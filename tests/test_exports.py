@@ -15,16 +15,19 @@ def _file_with_review():
                              nominal_in=0.5, minimum_mm=12.65)
     fa.file_id = st.add_file(sid, gf.filename, gf.grid_data, gf.row_labels, gf.col_labels,
                              gf.rows, gf.cols, 1.0, nominal_in=0.5, minimum_mm=12.65)
-    fa.recalculate(detailed=True)
+    from services import files as file_service
+    file_service.recalculate(fa, detailed=True)
     c = fa.stats.below_min_cells[0]
     st.upsert_cell_review(fa.file_id, c.row_idx, c.col_idx, c.row_pos, c.col_pos, c.value, True)
-    fa.recalculate(detailed=True)
+    file_service.recalculate(fa, detailed=True)
     return fa
 
 
 def test_excel_below_min_export_has_review_status(tmp_path):
     fa = _file_with_review()
-    data = [fa.to_export_dict(include_cells=True, cell_filter="below_min")]
+    from services import reviews as review_service
+    data = [fa.to_export_dict(include_cells=True, cell_filter="below_min",
+                              reviews=review_service.reviews_for(fa))]
     out = export_to_excel(data, tmp_path / "r.xlsx", session_name="S")
     wb = openpyxl.load_workbook(out)
     ws = wb[wb.sheetnames[1]]
@@ -46,13 +49,15 @@ def test_pdf_title_with_markup_characters(tmp_path):
     assert out.stat().st_size > 1000
 
 
-def test_build_report_returns_bytes_and_cleans_up(tmp_path, monkeypatch):
+def test_report_service_returns_bytes_and_cleans_up(tmp_path, monkeypatch):
     import tempfile
 
-    from views.inspector import _build_report
+    from services import reports
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     fa = _file_with_review()
-    content, name = _build_report(export_to_excel, [fa.to_export_dict()], 'Bad:/name*', ".xlsx")
+    content, name = reports.excel([fa], 'Bad:/name*', "below_min")
     assert name == "Bad__name_.xlsx"
     assert content[:2] == b"PK"
+    content, name = reports.pdf([fa], "")
+    assert name == "ndt_report.pdf" and content[:4] == b"%PDF"
     assert not list(tmp_path.glob("ndt_export_*"))
