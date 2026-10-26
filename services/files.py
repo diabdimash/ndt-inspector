@@ -1,13 +1,11 @@
 """Grid files: adding them to a session, their settings, and their scores."""
 
 import hashlib
-import math
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
 
 from core import CleanlinessStats, GridFile, parse_file_bytes, storage
-from core.cleanliness import MM_PER_INCH, UPPER_THRESHOLD_MULTIPLIER
+from core.cleanliness import MM_PER_INCH
 from core.presets import detect_joint_type, detect_pipe_type, get_joint_types, get_nominal
 from models import FileAnalysis, stats_to_dict
 
@@ -177,66 +175,6 @@ def set_ascan_path(fa: FileAnalysis, path: str) -> bool:
 def clean_path(text: str) -> str:
     """Strip whitespace and the quotes Windows 'Copy as path' adds."""
     return (text or "").strip().strip('"').strip("'").strip()
-
-
-# ── Wall map ─────────────────────────────────────────────────────────────────
-
-# Cell classes, worst first: a map block shows its worst cell
-WALL_CLASSES = ("low", "bad", "real", "ok", "none")
-
-
-@dataclass
-class WallMap:
-    """A grid reduced to at most max_rows × max_cols blocks of cell classes:
-    low (below minimum, open), bad (empty / negative / too high),
-    real (below minimum, confirmed real), ok, none (no cell)."""
-    blocks: list[list[str]] = field(default_factory=list)
-    row_labels: list[str] = field(default_factory=list)
-    col_labels: list[str] = field(default_factory=list)
-    rows_per_block: int = 1
-    cols_per_block: int = 1
-
-
-def _cell_class(cell: Any, upper: float, min_mm: float, is_real: bool) -> str:
-    if cell is None:
-        return "bad"
-    try:
-        v = float(cell)
-    except (TypeError, ValueError):
-        return "bad"
-    if v == 0 or v != v or v < 0 or v > upper:
-        return "bad"
-    if v < min_mm:
-        return "real" if is_real else "low"
-    return "ok"
-
-
-def wall_map(fa: FileAnalysis, max_rows: int = 40, max_cols: int = 60) -> WallMap:
-    if not ensure_grid(fa) or fa.grid_file is None:
-        return WallMap()
-    gf = fa.grid_file
-    grid = gf.grid_data
-    n_rows = len(grid)
-    n_cols = max((len(r) for r in grid), default=0)
-    if not n_rows or not n_cols:
-        return WallMap()
-    upper = fa.nominal_mm * UPPER_THRESHOLD_MULTIPLIER if fa.nominal_mm > 0 else math.inf
-    real = confirmed_real(fa)
-    rpb = math.ceil(n_rows / max_rows)
-    cpb = math.ceil(n_cols / max_cols)
-    rank = {c: i for i, c in enumerate(WALL_CLASSES)}
-    blocks = [["none"] * math.ceil(n_cols / cpb) for _ in range(math.ceil(n_rows / rpb))]
-    for r, row in enumerate(grid):
-        out = blocks[r // rpb]
-        for c, cell in enumerate(row):
-            cls = _cell_class(cell, upper, fa.minimum_mm, (r, c) in real)
-            b = c // cpb
-            if rank[cls] < rank[out[b]]:
-                out[b] = cls
-    labels_r = list(gf.row_labels) or [str(i) for i in range(n_rows)]
-    labels_c = list(gf.col_labels) or [str(i) for i in range(n_cols)]
-    return WallMap(blocks=blocks, row_labels=labels_r[::rpb], col_labels=labels_c[::cpb],
-                   rows_per_block=rpb, cols_per_block=cpb)
 
 
 def mm_to_in(mm: float) -> float:

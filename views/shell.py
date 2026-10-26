@@ -96,6 +96,9 @@ def build(state: PageState) -> None:
             return
         file_id = args.query_parameters.get("file")
         state.review_file_id = int(file_id) if file_id and file_id.isdigit() else None
+        cell = (args.query_parameters.get("cell") or "").split("-")
+        state.review_cell = (int(cell[0]), int(cell[1])) if len(cell) == 2 and all(
+            p.isdigit() for p in cell) else None
         review.review_view(state)
 
     def _upload_page(sid: str):

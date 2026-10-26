@@ -22,13 +22,19 @@ A new look and a faster review. Data from 2.3 is used as it is.
 - Tick files to set their pipe type or threshold together, review, export or
   delete them (the old Preset / Bulk Min toolbar is gone).
 - One status badge style everywhere (Good / Warning / Fail, Real / Not real).
-- A file opens in a panel on the right: key numbers, properties (with the
-  A-scan file), cell composition, a wall map of the grid, problem cells and
-  the review history.
+- A file opens in the **file inspector**: a full-resolution C-scan
+  (thickness map of every cell, zoom up to 8×, hover to read a cell, click
+  a thin cell to review it), the wall along the joint (thinnest and mean
+  reading at each position, with nominal and threshold), the spread of
+  readings, one filterable table of problem cells with their reviews and
+  the review log, and the file's settings. Large grids (2,803 × 164 cells)
+  open in about half a second.
 - Review: one cell at a time with its waveform; **Real** / **Not real**
   (or R / N) saves and moves to the next open cell; Undo (U); J / K to move.
-  The cursors start where the grid reading puts the back wall. The waveform
-  grows with the screen; long cell lists stay fast.
+  Front wall, back wall and the measured thickness are shown apart, with a
+  bracket between the cursors; the cursors start where the grid reading puts
+  the back wall. The file to review is picked in the header. Reading a large
+  A-scan file shows its progress. Long cell lists stay fast.
 - Add files: files are checked before they are stored; a file whose name
   does not say its pipe type must be given one, unreadable files are listed
   and skipped.

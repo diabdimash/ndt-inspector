@@ -37,14 +37,20 @@ def upload_view(state: PageState) -> None:
             chip(state.manufacturer)
             span("Pipe type is read from each file name; change it below if it is wrong.", "muted")
 
+        reading: list[str] = []   # files being parsed right now
+
         async def _on_upload(e: events.UploadEventArguments):
             name = e.file.name
+            reading.append(name)
+            rows.refresh()
             try:
                 content = await e.file.read()
                 preview = await asyncio.to_thread(file_service.preview_upload, name, content)
             except Exception as ex:
                 log.exception("Reading %s failed", name)
                 preview = UploadPreview(filename=name, size_kb=0, sha256="", grid=None, error=str(ex)[:80])
+            finally:
+                reading.remove(name)
             state.uploads.append(preview)
             rows.refresh()
 
@@ -66,7 +72,7 @@ def upload_view(state: PageState) -> None:
 
         @ui.refreshable
         def rows():
-            if state.uploads:
+            if state.uploads or reading:
                 with div("card tbl-wrap"), ui.element("table").classes("tbl uploads"):
                     with ui.element("thead"), ui.element("tr"):
                         for h in ("File", "Pipe type", "Grid", "Check", ""):
@@ -74,6 +80,13 @@ def upload_view(state: PageState) -> None:
                     with ui.element("tbody"):
                         for p in state.uploads:
                             _upload_row(state, p, rows)
+                        for name in reading:
+                            with ui.element("tr").classes("fade-in"):
+                                with ui.element("td"):
+                                    span(name, "text-weight-medium")
+                                with ui.element("td").props("colspan=4"), div("inline-loading"):
+                                    div("spinner")
+                                    span("Reading the grid…")
             footer.refresh()
 
         @ui.refreshable
@@ -81,7 +94,7 @@ def upload_view(state: PageState) -> None:
             ready = [p for p in state.uploads if p.ready]
             need = [p for p in state.uploads if p.ok and not p.ready]
             bad = [p for p in state.uploads if not p.ok]
-            busy = transfer["active"] or transfer["adding"]
+            busy = transfer["active"] or transfer["adding"] or bool(reading)
             with div("chip-row"):
                 parts = [f"{len(ready)} ready"]
                 if need:

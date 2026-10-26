@@ -1,5 +1,5 @@
 """Interactive A-scan waveform: an SVG with draggable front / back wall
-cursors, a minimum-wall marker and a hover readout.
+cursors, a thickness bracket between them and a hover readout.
 
 The SVG scales with its container (viewBox), so the cursor script converts
 mouse positions from screen pixels to viewBox units.
@@ -10,9 +10,10 @@ import math
 
 from core.ascan import AScanData, ns_to_depth_mm
 
-W, H = 860, 360
-PAD_L, PAD_R, PAD_T, PAD_B = 44, 14, 30, 34
+W, H = 860, 300
+PAD_L, PAD_R, PAD_T, PAD_B = 44, 14, 40, 32
 PW, PH = W - PAD_L - PAD_R, H - PAD_T - PAD_B
+FRONT, BACK, WAVE = "#16683a", "#c4320a", "#1961ed"
 
 
 def _axis(ascan: AScanData) -> tuple[float, float, float]:
@@ -69,10 +70,10 @@ def svg(ascan: AScanData, uid: str, front_mm: float, back_mm: float) -> str:
         px = x(v)
         parts.append(f'<line x1="{px:.1f}" y1="{PAD_T}" x2="{px:.1f}" y2="{PAD_T + PH}" stroke="#f2f2f2"/>')
         label = f"{v:.1f}" if step < 1 else f"{v:.0f}"
-        parts.append(f'<text x="{px:.1f}" y="{PAD_T + PH + 18}" text-anchor="middle" '
+        parts.append(f'<text x="{px:.1f}" y="{PAD_T + PH + 17}" text-anchor="middle" '
                      f'font-size="11" fill="#8a8a8a">{label}</text>')
         v += step
-    for a in (0, 25, 50, 75, 100):
+    for a in (0, 50, 100):
         py = y(a)
         parts.append(f'<line x1="{PAD_L}" y1="{py:.1f}" x2="{PAD_L + PW}" y2="{py:.1f}" stroke="#f2f2f2"/>')
         parts.append(f'<text x="{PAD_L - 8}" y="{py + 4:.1f}" text-anchor="end" font-size="11" '
@@ -82,6 +83,7 @@ def svg(ascan: AScanData, uid: str, front_mm: float, back_mm: float) -> str:
     grid = "".join(parts)
 
     t_mm = abs(back_mm - front_mm)
+    bracket_y = PAD_T - 12
     return (
         f'<svg id="svg-{uid}" class="wave" viewBox="0 0 {W} {H}" width="100%" role="img" '
         f'aria-label="A-scan waveform: amplitude against depth, with front and back wall cursors" '
@@ -89,42 +91,46 @@ def svg(ascan: AScanData, uid: str, front_mm: float, back_mm: float) -> str:
         f'data-thick-mm="{t_mm:.4f}">'
         f'{grid}'
         f'<line x1="{PAD_L}" y1="{PAD_T + PH}" x2="{PAD_L + PW}" y2="{PAD_T + PH}" stroke="#d6d6d6"/>'
-        f'<line id="min-{uid}" x1="0" y1="{PAD_T}" x2="0" y2="{PAD_T + PH}" stroke="#b42318" '
-        f'stroke-dasharray="3 3" opacity="0.7" visibility="hidden"/>'
-        f'<text id="minl-{uid}" x="0" y="{PAD_T + 14}" font-size="11" fill="#b42318" visibility="hidden">Min</text>'
-        f'<path d="{area}" fill="#1961ed" opacity="0.07"/>'
-        f'<polyline points="{line}" fill="none" stroke="#1961ed" stroke-width="1.6" stroke-linejoin="round"/>'
-        f'<line id="front-{uid}" x1="0" y1="{PAD_T}" x2="0" y2="{PAD_T + PH}" stroke="#16683a" '
-        f'stroke-width="1.5" stroke-dasharray="5 3"/>'
-        f'<text id="flbl-{uid}" x="0" y="{PAD_T - 8}" text-anchor="middle" font-size="11" '
-        f'font-weight="600" fill="#16683a">Front</text>'
-        f'<line id="back-{uid}" x1="0" y1="{PAD_T}" x2="0" y2="{PAD_T + PH}" stroke="#333333" '
-        f'stroke-width="1.5"/>'
-        f'<rect id="btag-{uid}" x="0" y="{PAD_T - 24}" width="72" height="20" rx="4" fill="#333333"/>'
-        f'<text id="blbl-{uid}" x="0" y="{PAD_T - 10}" text-anchor="middle" font-size="12" '
+        f'<path d="{area}" fill="{WAVE}" opacity="0.07"/>'
+        f'<polyline points="{line}" fill="none" stroke="{WAVE}" stroke-width="1.6" stroke-linejoin="round"/>'
+        # Thickness bracket between the cursors
+        f'<rect id="tspan-{uid}" x="0" y="{PAD_T}" width="0" height="{PH}" fill="#c4320a" opacity="0.05"/>'
+        f'<line id="tline-{uid}" x1="0" y1="{bracket_y}" x2="0" y2="{bracket_y}" stroke="#333333" stroke-width="1.2"/>'
+        f'<rect id="tbg-{uid}" x="0" y="{bracket_y - 11}" width="76" height="20" rx="10" fill="#333333"/>'
+        f'<text id="tlbl-{uid}" x="0" y="{bracket_y + 3}" text-anchor="middle" font-size="12" '
         f'font-weight="600" fill="#ffffff"></text>'
+        f'<line id="front-{uid}" x1="0" y1="{bracket_y}" x2="0" y2="{PAD_T + PH}" stroke="{FRONT}" '
+        f'stroke-width="2" stroke-dasharray="5 3"/>'
+        f'<line id="back-{uid}" x1="0" y1="{bracket_y}" x2="0" y2="{PAD_T + PH}" stroke="{BACK}" stroke-width="2"/>'
+        f'<text id="flbl-{uid}" x="0" y="{PAD_T + PH - 6}" text-anchor="end" font-size="11" '
+        f'font-weight="600" fill="{FRONT}">Front</text>'
+        f'<text id="blbl-{uid}" x="0" y="{PAD_T + PH - 6}" font-size="11" font-weight="600" '
+        f'fill="{BACK}">Back</text>'
         f'<line id="xh-{uid}" x1="0" y1="{PAD_T}" x2="0" y2="{PAD_T + PH}" stroke="#8a8a8a" '
         f'stroke-dasharray="3 3" visibility="hidden"/>'
-        f'<circle id="xdot-{uid}" cx="0" cy="0" r="3" fill="#1961ed" visibility="hidden"/>'
+        f'<circle id="xdot-{uid}" cx="0" cy="0" r="3" fill="{WAVE}" visibility="hidden"/>'
         f'<text id="xtip-{uid}" x="0" y="0" font-size="11" fill="#333333" visibility="hidden"></text>'
         f'</svg>'
     )
 
 
 def readout(uid: str) -> str:
+    """Front / back / thickness readings under the waveform."""
     return (f'<div class="wave-readout">'
-            f'<span>Front <b id="fval-{uid}">—</b> mm</span>'
-            f'<span>Back <b id="bval-{uid}">—</b> mm</span>'
-            f'<span>Thickness <b id="tval-{uid}">—</b> mm</span>'
-            f'<span>Drag a cursor to measure again</span></div>')
+            f'<div class="ro front"><span class="ro-k">Front wall</span>'
+            f'<b id="fval-{uid}">—</b><span class="ro-u">mm</span></div>'
+            f'<div class="ro back"><span class="ro-k">Back wall</span>'
+            f'<b id="bval-{uid}">—</b><span class="ro-u">mm</span></div>'
+            f'<div class="ro thick"><span class="ro-k">Measured thickness</span>'
+            f'<b id="tval-{uid}">—</b><span class="ro-u">mm</span></div>'
+            f'<span class="ro-hint">Drag a cursor to measure again</span></div>')
 
 
-def cursor_js(uid: str, ascan: AScanData, front_mm: float, back_mm: float,
-              minimum_mm: float | None) -> str:
+def cursor_js(uid: str, ascan: AScanData, front_mm: float, back_mm: float) -> str:
     mm_min, _, mm_range = _axis(ascan)
     cfg = {
         "U": uid, "W": W, "PL": PAD_L, "PW": PW, "PT": PAD_T, "PH": PH, "MN": mm_min, "MR": mm_range,
-        "VL": ascan.header.velocity_mps, "MIN": minimum_mm or 0, "f": front_mm, "b": back_mm,
+        "VL": ascan.header.velocity_mps, "f": front_mm, "b": back_mm,
         "amps": [round(a, 1) for a in ascan.amplitudes],
     }
     return "(function(c){" + _JS + "})(" + json.dumps(cfg) + ");"
@@ -135,7 +141,7 @@ function init(n){
 var U=c.U,svg=document.getElementById("svg-"+U);
 if(!svg){if(n<50)setTimeout(function(){init(n+1);},100);return;}
 var $=function(p){return document.getElementById(p+"-"+U);};
-var fl=$("front"),bl=$("back"),ft=$("flbl"),bt=$("blbl"),tag=$("btag"),ml=$("min"),mt=$("minl"),
+var fl=$("front"),bl=$("back"),ft=$("flbl"),bt=$("blbl"),tl=$("tline"),tb=$("tbg"),tx=$("tlbl"),ts=$("tspan"),
     xh=$("xh"),xd=$("xdot"),xt=$("xtip"),fv=$("fval"),bv=$("bval"),tv=$("tval");
 var fM=c.f,bM=c.b,dr=null,N=c.amps.length;
 function m2x(m){return c.PL+(m-c.MN)/c.MR*c.PW;}
@@ -148,15 +154,12 @@ function ampAt(m){var fi=(m-c.MN)/c.MR*(N-1),i0=Math.floor(fi),i1=Math.min(i0+1,
   if(i0<0)return c.amps[0];if(i0>=N-1)return c.amps[N-1];var f=fi-i0;return c.amps[i0]*(1-f)+c.amps[i1]*f;}
 function set(el,k,v){el.setAttribute(k,v);}
 function upd(){
-  var fx=m2x(fM),bx=m2x(bM),th=Math.abs(bM-fM);
-  set(fl,"x1",fx);set(fl,"x2",fx);set(ft,"x",fx);
-  set(bl,"x1",bx);set(bl,"x2",bx);set(bt,"x",bx);set(tag,"x",bx-36);
-  bt.textContent=th.toFixed(2)+" mm";
-  if(c.MIN>0){var mx=m2x(Math.min(fM,bM)+c.MIN);
-    if(mx>=c.PL&&mx<=c.PL+c.PW){set(ml,"x1",mx);set(ml,"x2",mx);set(mt,"x",mx+4);
-      mt.textContent="Threshold "+c.MIN;set(ml,"visibility","visible");set(mt,"visibility","visible");}
-    else{set(ml,"visibility","hidden");set(mt,"visibility","hidden");}}
-  if(fv){fv.textContent=fM.toFixed(2);bv.textContent=bM.toFixed(2);tv.textContent=th.toFixed(3);}
+  var fx=m2x(fM),bx=m2x(bM),th=Math.abs(bM-fM),lo=Math.min(fx,bx),hi=Math.max(fx,bx),mid=(lo+hi)/2;
+  set(fl,"x1",fx);set(fl,"x2",fx);set(bl,"x1",bx);set(bl,"x2",bx);
+  set(ft,"x",fx-4);set(bt,"x",bx+4);
+  set(tl,"x1",lo);set(tl,"x2",hi);set(ts,"x",lo);set(ts,"width",hi-lo);
+  set(tb,"x",mid-38);set(tx,"x",mid);tx.textContent=th.toFixed(2)+" mm";
+  if(fv){fv.textContent=fM.toFixed(2);bv.textContent=bM.toFixed(2);tv.textContent=th.toFixed(2);}
   svg.dataset.frontNs=mm2ns(fM).toFixed(2);svg.dataset.backNs=mm2ns(bM).toFixed(2);
   svg.dataset.thickMm=th.toFixed(4);
 }

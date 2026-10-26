@@ -19,6 +19,7 @@ from ui_common import (
     div,
     field,
     fmt_when,
+    loading,
     notify,
     pick_file,
     span,
@@ -37,12 +38,29 @@ def candidates(state: PageState) -> list[FileAnalysis]:
 
 
 def review_view(state: PageState) -> None:
-    session_header(state, "review")
     files = candidates(state)
     fa = state.file_by_id(state.review_file_id)
     if fa not in files:
         fa = files[0] if files else None
     state.review_file_id = fa.file_id if fa else None
+
+    def file_picker():
+        if fa is None:
+            return
+        span("File", "tb-label")
+        if len(files) > 1:
+            choice = field(ui.select({f.file_id: f.filename for f in files}, value=fa.file_id),
+                           "w-lg").props('aria-label="File to review"').mark("review-file")
+
+            def _switch(e):
+                state.review_file_id = e.value
+                state.review_cell = None
+                state.go("review")
+            choice.on_value_change(_switch)
+        else:
+            span(fa.filename, "text-weight-medium")
+
+    session_header(state, "review", extra=file_picker)
 
     if fa is None:
         with div("empty"):
@@ -73,6 +91,7 @@ class ReviewScreen:
         self.undo: list[int] = []
         self.saving = False
         self.loaded = False
+        self.indexing = False
 
     # ── Loading ─────────────────────────────────────────────────────
     def build(self) -> None:
@@ -89,7 +108,11 @@ class ReviewScreen:
             log.exception("Loading the review queue failed")
             notify(f"Could not load the review queue: {ex}", "negative")
             return
-        first = next((i for i, it in enumerate(self.items) if it.is_open), 0)
+        wanted = self.state.review_cell
+        self.state.review_cell = None
+        first = next((i for i, it in enumerate(self.items) if it.key == wanted), None)
+        if first is None:
+            first = next((i for i, it in enumerate(self.items) if it.is_open), 0)
         self.loaded = True
         await self.show(first)
 
@@ -171,8 +194,18 @@ class ReviewScreen:
             await self.show(self.idx - 1)
 
     async def use_ascan_file(self, path: str) -> None:
+        if self.indexing:
+            return
         file_service.set_ascan_path(self.fa, path)
-        self.index, self.index_error = await asyncio.to_thread(review_service.load_index, self.fa.ascan_path)
+        if not self.fa.ascan_path:
+            notify("Enter or browse to the A-scan file first", "warning")
+            return
+        self.indexing = True
+        self.render.refresh()
+        try:
+            self.index, self.index_error = await asyncio.to_thread(review_service.load_index, self.fa.ascan_path)
+        finally:
+            self.indexing = False
         if self.index_error:
             notify(self.index_error, "negative")
         await self.show(self.idx)
@@ -188,7 +221,10 @@ class ReviewScreen:
         self._queue()
         with div("stage"), div("stage-inner"):
             if not self.loaded:
-                div("muted", text="Loading…")
+                loading("Loading the cells below the threshold", self.fa.filename)
+            elif self.indexing:
+                loading("Reading the A-scan file",
+                        "Large files can take a minute the first time; after that they open at once.")
             elif not self.items:
                 with div("empty"):
                     ui.icon("task_alt")
@@ -203,16 +239,6 @@ class ReviewScreen:
         total = len(self.items)
         with div("queue").props('aria-label="Cells to review"'):
             with div("queue-head"):
-                if len(self.files) > 1:
-                    choice = field(ui.select({f.file_id: f.filename for f in self.files}, value=self.fa.file_id),
-                                   "w-full").props('aria-label="File to review"').mark("review-file")
-
-                    def _switch(e):
-                        self.state.review_file_id = e.value
-                        self.state.go("review")
-                    choice.on_value_change(_switch)
-                else:
-                    div("queue-file", text=self.fa.filename)
                 with div("queue-progress"):
                     span(f"{done} of {total} reviewed", "text-weight-medium")
                     div("spacer")
@@ -253,12 +279,16 @@ class ReviewScreen:
                          "w-full").props('aria-label="A-scan file path"').mark("ascan-path")
 
             async def _browse():
-                chosen = await pick_file("Select the A-scan TXT file")
+                browse.props("loading")
+                try:
+                    chosen = await pick_file("Select the A-scan TXT file")
+                finally:
+                    browse.props(remove="loading")
                 if chosen:
                     path.value = chosen
                     await self.use_ascan_file(chosen)
-            button("Browse…", _browse, icon="folder_open")
-            button("Use this file", lambda: self.use_ascan_file(path.value), kind="primary")
+            browse = button("Browse…", _browse, icon="folder_open")
+            button("Use this file", lambda: self.use_ascan_file(path.value), kind="primary").mark("use-ascan")
 
     def _stage(self) -> None:
         item = self.items[self.idx]
@@ -293,7 +323,7 @@ class ReviewScreen:
                 front, back = waveform.initial_cursors_mm(self.scan, c.value, rev.get("front_ns"),
                                                           rev.get("back_ns"))
                 ui.html(waveform.svg(self.scan, self.uid, front, back) + waveform.readout(self.uid))
-                js = waveform.cursor_js(self.uid, self.scan, front, back, self.fa.minimum_mm)
+                js = waveform.cursor_js(self.uid, self.scan, front, back)
                 ui.timer(0.1, lambda: ui.run_javascript(js), once=True)
                 header = self.scan.header
                 if not header.velocity_from_file:

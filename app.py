@@ -34,6 +34,7 @@ def create_page():
             state.close_session()
 
     ui.add_css(STYLESHEET.read_text(encoding="utf-8"))
+    ui.colors(primary="#1961ED")   # Quasar parts (spinners, checkboxes) in the app's blue
     ui.query("body").classes("ndt")
     shell.build(state)
 

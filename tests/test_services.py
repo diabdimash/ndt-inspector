@@ -107,21 +107,71 @@ def test_grid_is_reloaded_after_release():
     assert not file_service.ensure_grid(FileAnalysis("x", None, "MR-6", "Main Tube", "Slick", 1.0))
 
 
-def test_wall_map_marks_cells_and_downsamples():
+def test_cscan_marks_cells_and_pools_long_joints():
+    import struct
+    import zlib
+
+    from services import inspect
+
+    def pixels(cs):
+        """Palette indexes back out of the PNG."""
+        data = cs.png
+        idat, i = b"", 8
+        while i < len(data):
+            n = struct.unpack(">I", data[i:i + 4])[0]
+            if data[i + 4:i + 8] == b"IDAT":
+                idat += data[i + 8:i + 8 + n]
+            i += 12 + n
+        raw = zlib.decompress(idat)
+        rows = [raw[y * (cs.width + 1) + 1:(y + 1) * (cs.width + 1)] for y in range(cs.height)]
+        return [p for row in rows for p in row]
+
     sid = session_service.create("s", "MR-6")
     fa = _br(sid)
-    wm = file_service.wall_map(fa)
-    flat = [c for row in wm.blocks for c in row]
-    assert (len(wm.blocks), len(wm.blocks[0])) == (15, 10)
-    assert flat.count("low") == 22 and flat.count("bad") == 15
-    small = file_service.wall_map(fa, max_rows=5, max_cols=5)
-    assert (small.rows_per_block, small.cols_per_block) == (3, 2)
-    assert len(small.blocks) == 5 and all(len(r) == 5 for r in small.blocks)
+    cs = inspect.cscan(fa)
+    assert (cs.width, cs.height, cs.rows_per_px, cs.rows, cs.cols) == (15, 10, 1, 15, 10)
+    assert cs.png[:8] == b"\x89PNG\r\n\x1a\n"
+    px = pixels(cs)
+    assert px.count(inspect.LOW) == 22
+    assert px.count(inspect.EMPTY) + px.count(inspect.INVALID) == 15
+    assert all(p >= inspect.SCALE0 for p in px if p not in (inspect.LOW, inspect.EMPTY, inspect.INVALID))
+
+    pooled = inspect.cscan(fa, max_width=5)
+    assert (pooled.width, pooled.rows_per_px) == (5, 3)
+    assert pixels(pooled).count(inspect.LOW) >= 1          # a thin cell is never pooled away
 
     item = review_service.queue(fa)[0]
     review_service.save(fa, item.cell, True)
-    flat = [c for row in file_service.wall_map(fa).blocks for c in row]
-    assert flat.count("real") == 1 and flat.count("low") == 21
+    px = pixels(inspect.cscan(fa))
+    assert px.count(inspect.REAL) == 1 and px.count(inspect.LOW) == 21
+
+    cell = inspect.cell_at(fa, item.cell.row_idx, item.cell.col_idx, 1)
+    assert cell["kind"] == inspect.REAL and cell["value"] == item.cell.value
+    assert cell["position"] == item.cell.row_pos and cell["angle"] == item.cell.col_pos
+    stretched = inspect.cscan(fa, scale="data")
+    assert stretched.lo >= 12.65 and stretched.hi <= 12.78
+    assert inspect.scale_limits(fa, "nominal", None) == pytest.approx((12.7 * 0.8, 12.7 * 1.1))
+
+
+def test_profile_and_histogram():
+    from services import inspect
+    sid = session_service.create("s", "MR-6")
+    fa = _br(sid)
+    prof = inspect.profile(fa)
+    assert len(prof.positions) == 15 and prof.numeric_positions
+    assert min(v for v in prof.mins if v is not None) == pytest.approx(12.63, abs=0.01)
+    assert inspect.profile(fa, max_points=5).positions == [0.0, 18.0, 36.0, 54.0, 72.0]
+    hist = inspect.histogram(fa, bins=10)
+    assert len(hist.edges) == 11 and sum(hist.counts) == 150 - 15
+
+
+def test_png_writer_checks_its_input():
+    from core.png import palette_png
+    with pytest.raises(ValueError):
+        palette_png(2, 2, b"\x00", [(0, 0, 0)])
+    with pytest.raises(ValueError):
+        palette_png(1, 1, b"\x00", [])
+    assert palette_png(1, 1, b"\x00", [(1, 2, 3)]).startswith(b"\x89PNG")
 
 
 # ── Reviews ──────────────────────────────────────────────────────────────────
@@ -252,18 +302,23 @@ def test_waveform_cursors_and_script(tmp_path):
     assert saved[1] - saved[0] == pytest.approx((4470 - 200) * scan.header.velocity_mps / 2e6)
     svg = waveform.svg(scan, "abc", front, back)
     assert 'id="svg-abc"' in svg and "Depth (mm)" in svg
-    js = waveform.cursor_js("abc", scan, front, back, 12.65)
-    assert '"MIN": 12.65' in js and "init(0)" in js
+    js = waveform.cursor_js("abc", scan, front, back)
+    assert '"f": ' in js and "init(0)" in js and "MIN" not in js
     assert "svg-abc" in waveform.READ_CURSORS_JS.format(uid="abc")
 
 
-def test_wall_map_svg():
-    from views.file_panel import wall_map_svg
-    assert wall_map_svg(file_service.WallMap()) == ""
-    wm = file_service.WallMap(blocks=[["ok", "low"], ["bad", "real"]], row_labels=["0", "6"],
-                              col_labels=["0", "12"])
-    svg = wall_map_svg(wm)
-    assert svg.count("<rect") == 4 and "#f4a3a0" in svg
+def test_charts_draw_reference_lines():
+    from services import inspect
+    from views import charts
+    sid = session_service.create("s", "MR-6")
+    fa = _br(sid)
+    svg = charts.profile_svg(inspect.profile(fa), fa.nominal_mm, fa.minimum_mm)
+    assert "Nominal 12.70" in svg and "Threshold 12.65" in svg and "#d92d20" in svg
+    svg = charts.histogram_svg(inspect.histogram(fa), fa.nominal_mm, fa.minimum_mm)
+    assert svg.count("<rect") >= 3 and "Threshold 12.65" in svg
+    empty = charts.histogram_svg(inspect.Histogram([], []), 1, 0)
+    assert "No readings" in empty
+    assert "No readings" in charts.profile_svg(inspect.Profile([1.0], [None], [None]), 1, 0)
 
 
 # ── Layering and styling rules ───────────────────────────────────────────────

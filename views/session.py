@@ -84,7 +84,9 @@ def open_count(state: PageState) -> int:
 
 # ── Header with tabs (shared by the Files and Review screens) ───────────────
 
-def session_header(state: PageState, tab: str) -> None:
+def session_header(state: PageState, tab: str, extra=None) -> None:
+    """Breadcrumb, actions and the Files / Review tabs; ``extra`` draws
+    controls at the right end of the tab row."""
     with div("topbar"):
         span("Sessions", "crumb").on("click", lambda: state.go("sessions"))
         span("/", "crumb-sep")
@@ -147,6 +149,9 @@ def session_header(state: PageState, tab: str) -> None:
                     span(label)
                     if count:
                         chip(str(count), kind)
+            if extra is not None:
+                with div("tabs-extra"):
+                    extra()
 
     tabs()
     state.header_refresh = tabs.refresh

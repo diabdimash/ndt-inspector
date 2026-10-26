@@ -28,6 +28,7 @@ class PageState:
         self.view: str = "sessions"
         self.busy: bool = False   # a change to files is running
         self.review_file_id: int | None = None
+        self.review_cell: tuple[int, int] | None = None   # open the review at this cell
         self.settings_tab: str = "models"
         self.uploads: list = []   # UploadPreviews waiting for confirmation
         # Page-level element that hosts dialogs, outside every refreshable
@@ -53,7 +54,12 @@ class PageState:
         if view == "upload":
             return base + "/upload"
         if view == "review":
-            return base + "/review" + (f"?file={self.review_file_id}" if self.review_file_id else "")
+            query = []
+            if self.review_file_id:
+                query.append(f"file={self.review_file_id}")
+            if self.review_cell:
+                query.append(f"cell={self.review_cell[0]}-{self.review_cell[1]}")
+            return base + "/review" + ("?" + "&".join(query) if query else "")
         return base
 
     def go(self, view: str) -> None:

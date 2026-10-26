@@ -93,6 +93,16 @@ def quality_bar(pct: float):
         span(f"{pct:.1f}%", f"c-{kind}", "num", "text-weight-medium")
 
 
+def loading(title: str, detail: str = ""):
+    """A centred spinner with a line saying what is happening."""
+    with div("loading", "fade-in") as box:
+        div("spinner", "lg")
+        div("loading-title", text=title)
+        if detail:
+            div(text=detail)
+    return box
+
+
 def new_dialog(host=None, persistent: bool = False) -> ui.dialog:
     """A dialog that deletes itself once closed.
 
