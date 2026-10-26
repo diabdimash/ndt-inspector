@@ -12,3 +12,7 @@ config.json
 .pytest_cache/
 build.log
 release/
+.coverage
+coverage.xml
+.mypy_cache/
+.ruff_cache/
