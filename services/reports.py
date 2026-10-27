@@ -53,7 +53,10 @@ def excel(files: Sequence[FileAnalysis], session_name: str, detail: str = "none"
     if detail not in EXCEL_DETAIL:
         raise ValueError(f"Unknown detail level {detail!r}")
     include = detail != "none"
-    data = [_row(fa, include, detail if include else None) for fa in files]
+    data = []
+    for fa in files:
+        data.append(_row(fa, include, detail if include else None))
+        file_service.release_grid(fa)
     return _build(export_to_excel, data, session_name, ".xlsx", model=_model(files))
 
 
@@ -62,9 +65,11 @@ def _map(fa: FileAnalysis) -> dict | None:
     if scan is None:
         return None
     rl, cl = scan.row_labels, scan.col_labels
+    ends = inspect_service.extremes(fa)
     return {"png": scan.png, "width": scan.width, "height": scan.height, "rows_per_px": scan.rows_per_px,
             "lo": scan.lo, "hi": scan.hi, "from_pos": rl[0] if rl else "", "to_pos": rl[-1] if rl else "",
-            "from_angle": cl[0] if cl else "", "to_angle": cl[-1] if cl else ""}
+            "from_angle": cl[0] if cl else "", "to_angle": cl[-1] if cl else "",
+            "min": ends[0] if ends else None, "max": ends[1] if ends else None}
 
 
 def pdf(files: Sequence[FileAnalysis], session_name: str) -> tuple[bytes, str]:
@@ -76,4 +81,5 @@ def pdf(files: Sequence[FileAnalysis], session_name: str) -> tuple[bytes, str]:
         d["map"] = _map(fa)
         d["thin_areas"] = [vars(a) for a in inspect_service.thin_areas(fa)]
         data.append(d)
+        file_service.release_grid(fa)
     return _build(export_to_pdf, data, session_name, ".pdf", model=_model(files))

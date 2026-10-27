@@ -86,12 +86,13 @@ def running_instance_url(wait_seconds: float = 0) -> str | None:
     while True:
         try:
             info = json.loads(_instance_file().read_text(encoding="utf-8"))
-            base = f"http://127.0.0.1:{int(info['port'])}"
-            with urllib.request.urlopen(base + PING_PATH, timeout=1.5) as r:  # noqa: S310 - fixed http URL
+            port = int(info["port"])
+            ping = f"http://127.0.0.1:{port}{PING_PATH}"
+            with urllib.request.urlopen(ping, timeout=1.5) as r:
                 answer = r.read().decode("utf-8", "replace").strip()
             if answer == f"{PING_TEXT}:{info['instance']}":
                 key = info.get("key") or ""
-                return f"{base}/" + (f"?key={key}" if key else "")
+                return f"http://{info.get('host') or '127.0.0.1'}:{port}/" + (f"?key={key}" if key else "")
         except (OSError, ValueError, KeyError) as e:
             log.debug("No running copy found: %s", e)
         if time.monotonic() >= deadline:
@@ -216,13 +217,21 @@ def _hostname(host: str) -> str:
 
 
 def check_request(host: str, path: str, cookie_key: str | None,
-                  query_key: str | None, key: str | None) -> str:
+                  query_key: str | None, key: str | None, app_host: str | None = None) -> str:
     """Decide a request: 'allow', 'login' (valid key in the URL: set the
     cookie), 'forbidden_host' or 'forbidden'. ``key`` None disables the key
-    check (development); the Host check always applies."""
-    if _hostname(host) not in LOCAL_HOSTS:
+    check (development); the Host check always applies.
+
+    ``app_host`` is the launch's own name (ndt-<random>.localhost): pages are
+    served under it only, so the access cookie, which browsers share between
+    all ports of one host name, is never sent to another server on 127.0.0.1.
+    The ping (no key, no data) also answers on 127.0.0.1 for a second start."""
+    name = _hostname(host)
+    if path == PING_PATH:
+        return "allow" if name in LOCAL_HOSTS or name == app_host else "forbidden_host"
+    if name != app_host if app_host else name not in LOCAL_HOSTS:
         return "forbidden_host"
-    if path == PING_PATH or key is None:
+    if key is None:
         return "allow"
     if cookie_key and secrets.compare_digest(cookie_key, key):
         return "allow"
@@ -253,12 +262,14 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool,
     connected = set()
     state = {"since": time.monotonic(), "ever": False}
     key = secrets.token_urlsafe(24) if require_key else None
+    # A host name of this launch's own (browsers resolve *.localhost to this PC)
+    app_host = f"ndt-{secrets.token_hex(6)}.localhost" if require_key else None
     instance = secrets.token_hex(8)
 
     @app.middleware("http")
     async def _guard(request, call_next):
         decision = check_request(request.headers.get("host", ""), request.url.path,
-                                 request.cookies.get(COOKIE), request.query_params.get("key"), key)
+                                 request.cookies.get(COOKIE), request.query_params.get("key"), key, app_host)
         if decision == "allow":
             return await call_next(request)
         if decision == "login":   # drop the key from the address bar
@@ -296,7 +307,7 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool,
                 shutdown()
                 return
 
-    start_url = f"http://127.0.0.1:{port}/" + (f"?key={key}" if key else "")
+    start_url = f"http://{app_host or '127.0.0.1'}:{port}/" + (f"?key={key}" if key else "")
 
     async def _open_browser_when_ready():
         for _ in range(100):   # wait until the server accepts connections
@@ -310,7 +321,8 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool,
     def _startup():
         try:
             _instance_file().write_text(json.dumps(
-                {"pid": os.getpid(), "port": port, "instance": instance, "key": key or ""}),
+                {"pid": os.getpid(), "port": port, "instance": instance, "key": key or "",
+                 "host": app_host or ""}),
                 encoding="utf-8")
         except OSError as e:
             log.warning("Could not write instance file: %s", e)

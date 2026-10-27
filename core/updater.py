@@ -332,7 +332,7 @@ if not defined NDT_UPDATE_WAIT_TRIES set "NDT_UPDATE_WAIT_TRIES=120"
 :wait
 "%SYS%\tasklist.exe" /FI "PID eq %NDT_U_PID%" /NH 2>nul | "%SYS%\find.exe" /I "%NDT_U_EXE%" >nul
 if not errorlevel 1 goto still_running
-"%SYS%\tasklist.exe" /FI "IMAGENAME eq %NDT_U_EXE%" /NH 2>nul | "%SYS%\find.exe" /I "%NDT_U_EXE%" >nul
+"%SYS%\tasklist.exe" /FI "IMAGENAME eq %NDT_U_EXE%" /FI "USERNAME eq %USERDOMAIN%\%USERNAME%" /NH 2>nul | "%SYS%\find.exe" /I "%NDT_U_EXE%" >nul
 if errorlevel 1 goto go
 :still_running
 set /a TRIES+=1
@@ -407,6 +407,15 @@ def update_script_env(pid: int, new: Path, dest: Path, backup: Path, log_path: P
 def write_update_script(path: Path) -> Path:
     path.write_bytes(_SCRIPT.replace("\n", "\r\n").encode("ascii"))
     return path
+
+
+def tidy_updates_dir() -> None:
+    """At start-up no update is running (the update script waits for the app
+    to exit), so the previous version's backup (~110 MB) and staged downloads
+    are no longer needed. The logs are kept."""
+    for p in updates_dir().iterdir():
+        if p.is_dir() and (p.name == "previous-version" or p.name.startswith("v")):
+            shutil.rmtree(p, ignore_errors=True)
 
 
 def last_update_problem() -> str | None:

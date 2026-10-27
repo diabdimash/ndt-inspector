@@ -30,6 +30,21 @@ are also in Settings → Help & about.
 
 ## Installing
 
+**First install — the one link to hand out:**
+<https://github.com/diabdimash/ndt-inspector-releases/releases/latest/download/NDT-Inspector-Setup.exe>
+always downloads the newest installer (each release carries a copy under
+this fixed name).
+
+1. Open the link; the browser downloads `NDT-Inspector-Setup.exe` (≈ 45 MB).
+2. Run it. Until the program is code-signed, Windows SmartScreen may say
+   *"Windows protected your PC"*: click **More info → Run anyway**.
+3. Accept the licence, keep the suggested folder, tick the desktop icon if
+   wanted, **Install**, then **Finish** — NDT Inspector opens and shows the
+   welcome page with the sample session and the tour.
+
+No administrator rights are needed. From then on updates come from inside
+the app (a banner, **Install & restart**).
+
 Run `NDT-Inspector-<version>-Setup.exe`. It installs for the current Windows
 user only (no administrator rights needed) into
 `%LOCALAPPDATA%\Programs\NDT Inspector`, adds NDT Inspector to the Start

@@ -10,6 +10,7 @@ Self-test:         NDT Inspector.exe --selftest [--selftest-out FILE]  (used by 
 import logging
 import os
 import sys
+import threading
 from multiprocessing import freeze_support
 
 # When packaged by PyInstaller, set correct base path
@@ -47,6 +48,10 @@ def selftest() -> int:
     css = base / "assets" / "app.css"
     if not css.is_file() or ".sidebar" not in css.read_text(encoding="utf-8"):
         print(f"selftest: stylesheet missing at {css}")
+        return 1
+    from export.pdf_export import LOGO  # the report header's logo, found from the compiled module
+    if not LOGO.is_file():
+        print(f"selftest: report logo missing at {LOGO}")
         return 1
     gf = parse_file(str(base / "samples" / "sample_BR_issues.csv"))
     if not gf.is_valid:
@@ -105,7 +110,26 @@ def _log_to_file():
     stream = open(path, "a", encoding="utf-8", buffering=1)
     sys.stdout = sys.stderr = stream
     logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT, stream=stream, force=True)
+    threading.Thread(target=_keep_log_small, args=(path,), name="log-size", daemon=True).start()
     return path
+
+
+_LOG_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _keep_log_small(path, every: float = 600) -> None:
+    """The app may run for days: every few minutes, a log over 5 MB is copied
+    to app.log.1 and emptied (it stays open in append mode, so writing goes on)."""
+    import shutil
+    import time
+    while True:
+        time.sleep(every)
+        try:
+            if path.stat().st_size > _LOG_MAX_BYTES:
+                shutil.copyfile(path, path.with_name("app.log.1"))
+                os.truncate(path, 0)
+        except OSError:
+            pass
 
 
 def _show_error(message: str):

@@ -346,7 +346,8 @@ def _row(state: PageState, fa: FileAnalysis, idx: int, changed, summary) -> None
             with ui.element("td").classes("r"):
                 inp = field(ui.number(value=fa.minimum_mm if fa.minimum_mm > 0 else None,
                                       placeholder="—", min=0), "inline", "w-xs", "num-right")
-                inp.props(f'aria-label="Threshold for {fa.filename}"').mark(marker("min", fa.filename))
+                inp.props["aria-label"] = f"Threshold for {fa.filename}"   # set as a value, not parsed
+                inp.mark(marker("min", fa.filename))
 
                 async def _commit():
                     val = float(inp.value or 0.0)
@@ -362,8 +363,8 @@ def _row(state: PageState, fa: FileAnalysis, idx: int, changed, summary) -> None
                 inp.on("blur", lambda _: _commit())
                 inp.on("keydown.enter", lambda _: _commit())
             with ui.element("td").classes("w-act"):
-                button(icon="chevron_right", kind="icon ghost", on_click=_open,
-                       tooltip="Open file").props(f'aria-label="Open {fa.filename}"')
+                open_btn = button(icon="chevron_right", kind="icon ghost", on_click=_open, tooltip="Open file")
+                open_btn.props["aria-label"] = f"Open {fa.filename}"
 
     row()
 

@@ -69,10 +69,19 @@ def add_preview(session_id: str, preview: UploadPreview, manufacturer: str,
         pipe_type=pt, joint_type=jt, nominal_in=nom,
         stats=stats_to_dict(fa.stats) if fa.stats else None, file_sha256=preview.sha256,
     )
+    release_grid(fa)
     return fa
 
 
 # ── Grid and scores ──────────────────────────────────────────────────────────
+
+def release_grid(fa: FileAnalysis) -> None:
+    """Free a saved file's grid after a one-off use (a long joint's grid is
+    ~14 MB in memory); it is reloaded from the database when needed. The file
+    open in the inspector keeps its grid."""
+    if fa.file_id and not fa.in_panel and fa.grid_file is not None and fa.grid_file.grid_data:
+        fa.grid_file.grid_data = []
+
 
 def ensure_grid(fa: FileAnalysis) -> bool:
     """Load the file's grid from the database if it is not in memory."""
@@ -124,6 +133,7 @@ def apply_preset(files: Iterable[FileAnalysis], presets: dict, manufacturer: str
             storage.update_file(fa.file_id, pipe_type=pipe_type, joint_type=joint_type,
                                 nominal_in=nom, manufacturer=manufacturer)
         recalculate(fa)
+        release_grid(fa)
     return nom
 
 
@@ -135,6 +145,7 @@ def set_minimum(files: Iterable[FileAnalysis], minimum_mm: float | None) -> None
         if fa.file_id:
             storage.update_file(fa.file_id, minimum_mm=value)
         recalculate(fa)
+        release_grid(fa)
 
 
 def update_settings(fa: FileAnalysis, pipe_type: str, joint_type: str, nominal_in: float,

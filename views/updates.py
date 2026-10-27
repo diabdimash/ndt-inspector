@@ -66,6 +66,7 @@ def update_banner():
 
     async def _check():
         problem = await asyncio.to_thread(updater.last_update_problem)
+        await asyncio.to_thread(updater.tidy_updates_dir)
         if problem:
             notify(f"The last update could not be installed: {problem}. "
                    "Close all NDT Inspector windows and try again.", "warning")

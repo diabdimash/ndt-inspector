@@ -24,6 +24,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+# The largest grid accepted: over ten times a long Main Tube joint (~460k cells).
+# A crafted file (one very wide row, or a far-away cell in an .xlsx) would
+# otherwise be padded into hundreds of millions of cells and exhaust memory.
+MAX_CELLS = 5_000_000
+
 
 @dataclass
 class GridFile:
@@ -213,6 +218,10 @@ def _extract_labels_and_data(
         for i in range(width)
     ]
 
+    if width * len(grid_data) > MAX_CELLS:
+        raise ValueError(f"the grid is too large ({len(grid_data):,} rows × {width:,} columns; "
+                         f"at most {MAX_CELLS:,} cells)")
+
     # Pad short rows so readings missing at the end of a row count as empty
     # cells instead of silently shrinking the grid.
     for i, r in enumerate(grid_data):
@@ -328,7 +337,16 @@ def _read_excel_rows(filepath: str) -> list[list[str]]:
         ws = wb.active
         # Some writers store a wrong sheet size; read the cells that exist
         ws.reset_dimensions()
-        return [[_excel_text(v) for v in row] for row in ws.iter_rows(values_only=True)]
+        rows, cells = [], 0
+        for row in ws.iter_rows(values_only=True):
+            vals = list(row)
+            while vals and vals[-1] is None:     # read-only rows are padded to the widest
+                vals.pop()
+            cells += len(vals)
+            if cells > MAX_CELLS:
+                raise ValueError(f"the sheet holds more than {MAX_CELLS:,} cells")
+            rows.append([_excel_text(v) for v in vals])
+        return rows
     finally:
         wb.close()
 
@@ -371,7 +389,10 @@ def parse_file(filepath: str) -> GridFile:
     if error:
         return _error_file(path, filepath, file_size_kb, error)
 
-    grid_data, row_labels, col_labels = _extract_labels_and_data(raw_rows, force_index)
+    try:
+        grid_data, row_labels, col_labels = _extract_labels_and_data(raw_rows, force_index)
+    except ValueError as e:     # too large
+        return _error_file(path, filepath, file_size_kb, f"Not loaded: {e}")
 
     if not grid_data or not any(_is_number(v) for r in grid_data for v in r):
         return _error_file(path, filepath, file_size_kb,

@@ -1,5 +1,6 @@
 """Settings: models and pipe types, updates, data folder, help & about."""
 
+import html
 import os
 
 from nicegui import ui
@@ -101,7 +102,7 @@ def _model_pane(state: PageState, model: str, sel: dict, content) -> None:
     builtin = model in preset_service.BUILT_IN_MANUFACTURERS
     with div("model-pane"):
         with div("model-head"):
-            ui.html(f"<h3>{model}</h3>")
+            ui.html(f"<h3>{html.escape(model)}</h3>")
             if builtin:
                 chip("Built-in")
             used = preset_service.model_usage(model)
@@ -159,13 +160,15 @@ def _entry_row(presets: dict, model: str, pt: str, jt: str, values: dict) -> Non
             chip(preset_service.PIPE_TYPE_CODES.get(pt, pt))
         with ui.element("td").classes("r"):
             nom = field(ui.number(value=values.get("nominal_wall_in"), min=0, step=0.001, format="%.3f"),
-                        "w-sm", "num-right").props(f'aria-label="{model} {pt} {jt} nominal wall, inches"')
+                        "w-sm", "num-right")
+            nom.props["aria-label"] = f"{model} {pt} {jt} nominal wall, inches"   # a value, never parsed
             nom.mark(marker("nom", preset_service.PIPE_TYPE_CODES.get(pt, pt), jt))
         with ui.element("td").classes("r"):
             mm = span(f"{(values.get('nominal_wall_in') or 0) * MM_PER_INCH:.2f}", "muted")
         with ui.element("td").classes("r"):
             od = field(ui.number(value=values.get("external_diameter_in"), min=0, step=0.01, format="%.2f"),
-                       "w-sm", "num-right").props(f'aria-label="{model} {pt} {jt} outside diameter, inches"')
+                       "w-sm", "num-right")
+            od.props["aria-label"] = f"{model} {pt} {jt} outside diameter, inches"
 
     def _save():
         error = preset_service.update_entry(presets, model, pt, jt, nom.value, od.value)

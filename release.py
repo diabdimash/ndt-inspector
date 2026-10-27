@@ -7,6 +7,10 @@ Run after build_app.py:
 Writes into release/:
   NDT-Inspector-<version>-Setup.exe    the installer build_app.py made; new
                                         installs, and updates from 2.4 on
+  NDT-Inspector-Setup.exe               the same installer under a fixed name, so
+                                        .../releases/latest/download/NDT-Inspector-Setup.exe
+                                        always gives the newest version (the link
+                                        to hand out for a first install)
   NDT-Inspector-<version>-win64.zip    the dist/NDT Inspector folder; updates
                                         for copies older than 2.4
   latest.json                           signed manifest the app checks
@@ -32,6 +36,8 @@ ROOT = Path(__file__).parent
 DIST = ROOT / "dist" / "NDT Inspector"
 OUT = ROOT / "release"
 RELEASES_REPO = "diabdimash/ndt-inspector-releases"
+STABLE_SETUP = "NDT-Inspector-Setup.exe"
+DOWNLOAD_LINK = f"https://github.com/{RELEASES_REPO}/releases/latest/download/{STABLE_SETUP}"
 
 
 def zip_build(version: str) -> Path:
@@ -51,6 +57,7 @@ def copy_setup(version: str) -> Path:
     src = ROOT / "dist" / f"NDT-Inspector-{version}-Setup.exe"
     if not src.is_file():
         sys.exit(f"No installer found at {src}. Run build_app.py (without --no-installer) first.")
+    shutil.copy2(src, OUT / STABLE_SETUP)
     return Path(shutil.copy2(src, OUT / src.name))
 
 

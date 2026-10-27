@@ -25,6 +25,9 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 
+
+MAX_SAMPLES = 1_000_000   # samples per waveform; real files have a few hundred
+
 @dataclass
 class AScanHeader:
     """Metadata parsed from the file header."""
@@ -156,7 +159,7 @@ def _parse_header_line(line: str, header: AScanHeader):
             return
         m = _RE_NUM_SAMPLES.search(line)
         if m:
-            header.num_samples = int(m.group(1))
+            header.num_samples = min(max(int(m.group(1)), 1), MAX_SAMPLES)   # a crafted header cannot ask for terabytes
             return
         m = _RE_PROBE_DELAY.search(line)
         if m:
@@ -286,7 +289,7 @@ def index_ascan_file(filepath: str) -> AScanIndex | None:
 # rebuilt only when the file changes on disk. Only the most recently used
 # few are kept: each holds an entry per scan position.
 _INDEX_CACHE: "OrderedDict[str, tuple[float, int, AScanIndex]]" = OrderedDict()
-_INDEX_CACHE_SIZE = 3
+_INDEX_CACHE_SIZE = 1   # an index of a long joint's A-scan is ~80 MB
 _INDEX_LOCK = threading.Lock()
 
 
@@ -358,7 +361,7 @@ def read_ascan(filepath: str, offset: int, header: AScanHeader, encoding: str = 
 
         return AScanData(x_pos=x, y_pos=y, amplitudes=amplitudes, header=header)
 
-    except (OSError, UnicodeError, ValueError) as e:
+    except (OSError, UnicodeError, ValueError, MemoryError) as e:
         log.warning("Error reading A-scan at offset %s in %s: %s", offset, filepath, e)
         return None
 

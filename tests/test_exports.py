@@ -38,12 +38,12 @@ def test_excel_below_min_export_has_review_status(tmp_path):
     assert flat.count("Not reviewed") == 21
     # The summary stores figures as numbers (they sort, filter and add up)
     summary = wb["Summary"]
-    head = [c.value for c in summary[4]]
-    row = {h: c for h, c in zip(head, summary[5], strict=True)}
+    head = [c.value for c in summary[8]]
+    row = {h: c for h, c in zip(head, summary[9], strict=True) if h}
     assert row["< Threshold"].value == 21
     assert row["Confirmed real"].value == 1
     assert abs(row["Quality"].value - fa.stats.quality_pct / 100) < 1e-9 and row["Quality"].number_format == "0.0%"
-    assert summary.freeze_panes == "C5" and summary.auto_filter.ref.startswith("A4:")
+    assert summary.freeze_panes == "C9" and summary.tables["Files"].ref == "A8:O9"   # a real Excel table
     assert summary.sheet_view.showGridLines is not False
     text = " ".join(str(c.value) for r in summary.iter_rows() for c in r if c.value)
     assert "Prepared by" not in text and "METHOD" not in text

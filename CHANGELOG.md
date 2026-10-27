@@ -3,6 +3,52 @@
 All notable changes to NDT Inspector. Versions follow MAJOR.MINOR.PATCH;
 the version in `version.py` and the release tag must match.
 
+## 2.5.3
+
+### New logo
+- An A-scan echo on a dark teal-to-navy gradient, on the program, the
+  installer, the window and taskbar, the sidebar and the PDF reports
+  (drawn heavier at small sizes so it stays readable).
+
+### Reports
+- Excel: a title and a who/when line, four key figures, and the files as an
+  Excel table (banded rows, sort and filter, a data bar on Quality, the
+  status coloured); each file's sheet has its settings and cell counts
+  side by side and its cells as a table with the review highlighted.
+- PDF: each file's cell map marks where its thinnest (dark dot) and
+  thickest (white dot) valid readings are, with both values and positions
+  under the map. The build checks that the report logo is bundled.
+
+### Install
+- Every release also carries the installer as `NDT-Inspector-Setup.exe`, so
+  one fixed link always downloads the newest version:
+  https://github.com/diabdimash/ndt-inspector-releases/releases/latest/download/NDT-Inspector-Setup.exe
+
+### Security
+- Each launch is served under its own host name (`ndt-<random>.localhost`),
+  so its access cookie is never sent to other servers on 127.0.0.1 (in a
+  browser, other ports of one host share cookies).
+- Grid files over 5 million cells (ten times a long joint) and uploads over
+  200 MB are refused before they can exhaust memory; a crafted 24 KB file
+  used to take 160 MB.
+- The window's debugging port only works when running from source.
+- Names with a quote can no longer add attributes to the page; an A-scan
+  header cannot ask for an absurd number of samples.
+- On a shared Windows server an update no longer waits for other users'
+  copies; the reviewer name comes from Windows, not an environment variable.
+
+### Performance and disk space
+- A file's grid (~14 MB in memory for a long joint) is let go after adding
+  files, bulk changes and exports instead of staying in memory.
+- The database gives space back when sessions or files are deleted
+  (incremental auto-vacuum; switched on once, 0.4 s for a 32 MB database).
+- Backups before a database upgrade are compacted and only two are kept,
+  newest by date.
+- The previous version's backup (~110–170 MB) and staged downloads are
+  removed when the app starts; the A-scan index cache holds one file
+  (~80 MB for a long joint) instead of three; app.log is kept under 5 MB
+  while the app runs.
+
 ## 2.5.2
 
 - Setting the threshold of several files no longer opens a floating menu:

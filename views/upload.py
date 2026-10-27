@@ -14,6 +14,8 @@ from views.state import PageState
 
 log = logging.getLogger(__name__)
 
+MAX_UPLOAD_MB = 200   # a long joint's grid is a few MB
+
 
 def upload_view(state: PageState) -> None:
     if not state.session_id:
@@ -62,12 +64,14 @@ def upload_view(state: PageState) -> None:
             ui.icon("upload").classes("muted")
             div("dropzone-title", text="Drop thickness grids here")
             div("muted", text="CSV or Excel (.xlsx) · nothing is added until you confirm below")
-            uploader = ui.upload(on_upload=_on_upload, auto_upload=True, multiple=True).props(
+            uploader = ui.upload(on_upload=_on_upload, auto_upload=True, multiple=True,
+                                 max_file_size=MAX_UPLOAD_MB * 1024 * 1024).props(
                 'accept=".csv,.xlsx" hide-upload-btn flat aria-label="Upload grid files"')
             uploader.mark("uploader")
             uploader.on("start", lambda: _transfer(True))
             uploader.on("finish", lambda: _transfer(False))
-            uploader.on("rejected", lambda: notify("Only .csv and .xlsx grid files can be added", "warning"))
+            uploader.on("rejected", lambda: notify(
+                f"Only .csv and .xlsx grid files up to {MAX_UPLOAD_MB} MB can be added", "warning"))
             button("Browse files", lambda: uploader.run_method("pickFiles"), icon="folder_open")
 
         @ui.refreshable
@@ -155,8 +159,8 @@ def _upload_row(state: PageState, p: UploadPreview, rows) -> None:
             if p.ok:
                 options: dict[str | None, str] = {None: "Choose pipe type"}
                 options.update({pt: pt for pt in preset_service.get_pipe_types()})
-                sel = field(ui.select(options, value=p.pipe_type), "w-md").props(
-                    f'aria-label="Pipe type for {p.filename}"')
+                sel = field(ui.select(options, value=p.pipe_type), "w-md")
+                sel.props["aria-label"] = f"Pipe type for {p.filename}"   # a value, never parsed
 
                 def _pt(e):
                     p.pipe_type = e.value
@@ -166,8 +170,8 @@ def _upload_row(state: PageState, p: UploadPreview, rows) -> None:
                 sel.mark(marker("pt", p.filename))
                 sel.on_value_change(_pt)
                 if p.pipe_type == "Main Tube":
-                    jt = field(ui.select(preset_service.get_joint_types("Main Tube"), value=p.joint_type),
-                               "w-sm").props(f'aria-label="Joint type for {p.filename}"')
+                    jt = field(ui.select(preset_service.get_joint_types("Main Tube"), value=p.joint_type), "w-sm")
+                    jt.props["aria-label"] = f"Joint type for {p.filename}"
                     jt.on_value_change(lambda e: setattr(p, "joint_type", e.value))
                 span("From the file name" if p.detected else
                      "Chosen by you" if p.pipe_type else "Could not tell from the name",
@@ -185,5 +189,5 @@ def _upload_row(state: PageState, p: UploadPreview, rows) -> None:
             else:
                 badge("Ready", "good")
         with ui.element("td").classes("w-act"):
-            button(icon="close", kind="icon ghost", on_click=_remove, tooltip="Remove").props(
-                f'aria-label="Remove {p.filename}"')
+            remove = button(icon="close", kind="icon ghost", on_click=_remove, tooltip="Remove")
+            remove.props["aria-label"] = f"Remove {p.filename}"

@@ -15,6 +15,7 @@ import getpass
 import gzip
 import json
 import logging
+import os
 import sqlite3
 import threading
 import uuid
@@ -95,6 +96,7 @@ def _get_conn() -> sqlite3.Connection:
             if db_path not in _SCHEMA_READY:
                 try:
                     _init_schema(conn, db_path)
+                    _use_incremental_vacuum(conn)
                 except Exception:
                     conn.close()
                     raise
@@ -175,7 +177,16 @@ def _transaction():
 
 
 def current_user() -> str:
-    """Windows user name, recorded as the reviewer of cell reviews."""
+    """Windows user name, recorded as the reviewer of cell reviews. Asked of
+    Windows itself: getpass reads environment variables first, which anyone
+    can set to sign reviews under another name."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        buf = ctypes.create_unicode_buffer(257)
+        size = wintypes.DWORD(len(buf))
+        if ctypes.windll.advapi32.GetUserNameW(buf, ctypes.byref(size)):
+            return buf.value
     try:
         return getpass.getuser()
     except (OSError, KeyError, ImportError):
@@ -244,22 +255,34 @@ def _migration_2(conn):
 
 _MIGRATIONS = [_migration_1, _migration_2]
 SCHEMA_VERSION = len(_MIGRATIONS)
-_BACKUPS_KEPT = 5
+_BACKUPS_KEPT = 2
 
 
 def _backup(conn: sqlite3.Connection, db_path: Path, version: int) -> Path:
-    """Consistent copy of the database (SQLite online backup, WAL-safe)."""
+    """Consistent, compacted copy of the database (VACUUM INTO: no free
+    pages, WAL-safe). Only the newest copies are kept, by date: the names do
+    not sort by version once it has two digits."""
     folder = db_path.parent / "backups"
     folder.mkdir(exist_ok=True)
     dest = folder / f"data-v{version}-{datetime.now():%Y%m%d-%H%M%S}.db"
-    target = sqlite3.connect(str(dest))
-    try:
-        conn.backup(target)
-    finally:
-        target.close()
-    for old in sorted(folder.glob("data-v*.db"))[:-_BACKUPS_KEPT]:
+    conn.execute("VACUUM INTO ?", (str(dest),))
+    for old in sorted(folder.glob("data-v*.db"), key=lambda p: p.stat().st_mtime)[:-_BACKUPS_KEPT]:
         old.unlink(missing_ok=True)
     return dest
+
+
+def _use_incremental_vacuum(conn: sqlite3.Connection) -> None:
+    """Let deletes give space back to the disk. Switching an existing
+    database over needs one full VACUUM (once, on the first start of a version
+    that has this); afterwards _reclaim() frees deleted pages at once."""
+    if conn.execute("PRAGMA auto_vacuum").fetchone()[0] != 2:     # 2 = INCREMENTAL
+        conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
+        conn.execute("VACUUM")
+
+
+def _reclaim(conn: sqlite3.Connection) -> None:
+    """Return the pages freed by a delete to the disk."""
+    conn.execute("PRAGMA incremental_vacuum").fetchall()     # runs only while its rows are read
 
 
 def _init_schema(conn: sqlite3.Connection, db_path: Path):
@@ -351,6 +374,7 @@ def delete_session(session_id: str):
     conn = _get_conn()
     conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
     conn.commit()
+    _reclaim(conn)
 
 
 def list_sessions() -> list[dict]:
@@ -486,6 +510,7 @@ def delete_file(file_id: int):
     conn = _get_conn()
     conn.execute("DELETE FROM files WHERE id=?", (file_id,))
     conn.commit()
+    _reclaim(conn)
 
 
 def delete_files(file_ids: list[int]):
@@ -496,38 +521,7 @@ def delete_files(file_ids: list[int]):
     placeholders = ",".join("?" * len(file_ids))
     conn.execute(f"DELETE FROM files WHERE id IN ({placeholders})", file_ids)
     conn.commit()
-
-
-def load_session_files(session_id: str) -> list[dict]:
-    """
-    Load all files for a session, decompressing grids.
-    This is the only expensive operation — called once when opening a session.
-    """
-    conn = _get_conn()
-    rows = conn.execute(
-        "SELECT * FROM files WHERE session_id=? ORDER BY created_at",
-        (session_id,),
-    ).fetchall()
-
-    result = []
-    for r in rows:
-        grid_data = _decompress_grid(r["grid_blob"])
-        result.append({
-            "file_id":      r["id"],
-            "filename":     r["filename"],
-            "manufacturer": r["manufacturer"],
-            "pipe_type":    r["pipe_type"],
-            "joint_type":   r["joint_type"],
-            "nominal_in":   r["nominal_in"],
-            "minimum_mm":   r["minimum_mm"],
-            "rows":         r["rows"],
-            "cols":         r["cols"],
-            "file_size_kb": r["file_size_kb"],
-            "row_labels":   json.loads(r["row_labels"]),
-            "col_labels":   json.loads(r["col_labels"]),
-            "grid_data":    grid_data,
-        })
-    return result
+    _reclaim(conn)
 
 
 def load_session_meta(session_id: str) -> list[dict]:
@@ -593,18 +587,6 @@ def load_file_grid(file_id: int) -> dict | None:
         "nominal_in": r["nominal_in"],
         "minimum_mm": r["minimum_mm"],
     }
-
-
-def list_session_files_meta(session_id: str) -> list[dict]:
-    """List file metadata only (no grid, no stats). For quick display."""
-    conn = _get_conn()
-    rows = conn.execute(
-        "SELECT id, filename, manufacturer, pipe_type, joint_type, "
-        "nominal_in, minimum_mm, rows, cols, file_size_kb "
-        "FROM files WHERE session_id=? ORDER BY created_at",
-        (session_id,),
-    ).fetchall()
-    return [dict(r) for r in rows]
 
 
 # ── Migration from old JSON sessions ────────────────────────────────────────

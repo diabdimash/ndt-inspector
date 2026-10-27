@@ -86,9 +86,11 @@ def run():
         # zoomable: Ctrl + mouse wheel zooms (window_host.py remembers it)
         app.native.window_args.update(url=start_url, maximized=True, min_size=(640, 480), zoomable=True)
         app.native.settings["ALLOW_DOWNLOADS"] = True   # reports: Windows' Save dialog
-        # Diagnostics / screenshots: NDT_WINDOW_DEBUG_PORT=<port> opens the
-        # window to Chrome DevTools Protocol clients on this PC
-        if (debug_port := os.environ.get("NDT_WINDOW_DEBUG_PORT", "")).isdigit():
+        # Diagnostics when running from source only: NDT_WINDOW_DEBUG_PORT=<port>
+        # opens the window to Chrome DevTools Protocol clients on this PC, which
+        # need no login; the installed app never does
+        debug_port = os.environ.get("NDT_WINDOW_DEBUG_PORT", "")
+        if not is_frozen and debug_port.isdigit():
             app.native.settings["REMOTE_DEBUGGING_PORT"] = int(debug_port)
 
     ui.run(

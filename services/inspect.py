@@ -193,6 +193,34 @@ def cell_at(fa: FileAnalysis, x: int, y: int, rows_per_px: int, first_row: int =
     }
 
 
+def extremes(fa: FileAnalysis) -> tuple[dict, dict] | None:
+    """Where the thinnest and thickest valid readings are (the file's Min and
+    Max): row and column index, value, position and angle labels."""
+    if not file_service.ensure_grid(fa) or fa.grid_file is None:
+        return None
+    gf = fa.grid_file
+    lim = _limits(fa)
+    lo: tuple | None = None
+    hi: tuple | None = None
+    for r, row in enumerate(gf.grid_data):
+        for c, cell in enumerate(row):
+            v = _reading(cell)
+            if v is None or _classify(v, r, c, lim) != SCALE0:
+                continue
+            if lo is None or v < lo[0]:
+                lo = (v, r, c)
+            if hi is None or v > hi[0]:
+                hi = (v, r, c)
+    if lo is None or hi is None:
+        return None
+
+    def where(v: float, r: int, c: int) -> dict:
+        return {"value": v, "row_idx": r, "col_idx": c,
+                "position": gf.row_labels[r] if r < len(gf.row_labels) else str(r),
+                "angle": gf.col_labels[c] if c < len(gf.col_labels) else str(c)}
+    return where(*lo), where(*hi)
+
+
 @dataclass
 class Block:
     """A rectangle of cells picked on the map (rows and columns inclusive)."""

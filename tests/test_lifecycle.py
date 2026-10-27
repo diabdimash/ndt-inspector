@@ -30,6 +30,15 @@ def test_request_guard():
     assert check_request("127.0.0.1:8090", "/", None, key, key) == "login"
     # Development without a key: only the Host check
     assert check_request("127.0.0.1:8090", "/", None, None, None) == "allow"
+    # With the launch's own host name only that name is served (the cookie is
+    # then never sent to other servers on 127.0.0.1); the ping still answers
+    host = "ndt-0123456789ab.localhost"
+    assert check_request(f"{host}:8090", "/", key, None, key, host) == "allow"
+    assert check_request(f"{host}:8090", "/", None, key, key, host) == "login"
+    assert check_request("127.0.0.1:8090", "/", key, None, key, host) == "forbidden_host"
+    assert check_request("ndt-other.localhost:8090", "/", key, None, key, host) == "forbidden_host"
+    assert check_request("127.0.0.1:8090", PING_PATH, None, None, key, host) == "allow"
+    assert check_request("evil.example:8090", PING_PATH, None, None, key, host) == "forbidden_host"
 
 
 def test_instance_with_other_identity_is_not_reused():

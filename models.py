@@ -74,6 +74,7 @@ class FileAnalysis:
     stats: CleanlinessStats | None = None
     selected: bool = False
     file_id: int | None = None
+    in_panel: bool = False       # the file inspector is open on it: keep its grid in memory
 
     @property
     def nominal_mm(self) -> float:

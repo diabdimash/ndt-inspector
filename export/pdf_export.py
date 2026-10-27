@@ -285,18 +285,32 @@ def _sign_off(prepared_by: str) -> Table:
 # ── One page per file ────────────────────────────────────────────────────────
 
 class _MapImage(Flowable):
-    """The cell map, scaled without smoothing so every cell stays a block."""
+    """The cell map, scaled without smoothing so every cell stays a block,
+    with the thinnest (dark dot) and thickest (white dot) valid readings marked."""
 
-    def __init__(self, png: bytes, w_px: int, h_px: int, max_w: float, max_h: float):
+    def __init__(self, m: dict, max_w: float, max_h: float):
         super().__init__()
-        scale = min(max_w / w_px, max_h / h_px)
-        self.png, self.width, self.height = png, w_px * scale, h_px * scale
+        self.m = m
+        scale = min(max_w / m["width"], max_h / m["height"])
+        self.width, self.height = m["width"] * scale, m["height"] * scale
 
     def draw(self):
-        self.canv.drawImage(ImageReader(BytesIO(self.png)), 0, 0, self.width, self.height)
-        self.canv.setStrokeColor(RULE)
-        self.canv.setLineWidth(0.5)
-        self.canv.rect(0, 0, self.width, self.height)
+        c, m = self.canv, self.m
+        c.drawImage(ImageReader(BytesIO(m["png"])), 0, 0, self.width, self.height)
+        c.setStrokeColor(RULE)
+        c.setLineWidth(0.5)
+        c.rect(0, 0, self.width, self.height)
+        sx, sy = self.width / m["width"], self.height / m["height"]
+        for key, fill, ring in (("max", colors.white, INK), ("min", INK, colors.white)):
+            cell = m.get(key)
+            if not cell:
+                continue
+            x = (cell["row_idx"] // max(m.get("rows_per_px", 1), 1) + 0.5) * sx
+            y = self.height - (cell["col_idx"] + 0.5) * sy        # the image's first row is at the top
+            c.setFillColor(fill)
+            c.setStrokeColor(ring)
+            c.setLineWidth(1.4)
+            c.circle(x, y, 3.6, stroke=1, fill=1)
 
 
 def _swatch(*fills: str) -> Table:
@@ -326,9 +340,17 @@ def _map(m: dict) -> list:
              f"around it (↓) {m.get('from_angle', '')}° to {m.get('to_angle', '')}°")
     if m.get("rows_per_px", 1) > 1:
         where += f"  ·  {m['rows_per_px']} positions per column, the worst cell shown"
-    return [_section("Cell map"), Paragraph(_esc(where), _SMALL), Spacer(1, 4),
-            _MapImage(m["png"], m["width"], m["height"], CONTENT_W, 140), Spacer(1, 5),
-            _legend(m.get("lo"), m.get("hi"))]
+    out = [_section("Cell map"), Paragraph(_esc(where), _SMALL), Spacer(1, 4),
+           _MapImage(m, CONTENT_W, 140), Spacer(1, 5)]
+    ends = []
+    for key, dot, label in (("min", "dark dot", "Min"), ("max", "white dot", "Max")):
+        cell = m.get(key)
+        if cell:
+            ends.append(f"<b>{label} {_num(cell['value'], 2, ' mm')}</b> ({dot}) at position "
+                        f"{_esc(cell['position'])}, {_esc(cell['angle'])}°")
+    if ends:
+        out += [Paragraph("   ·   ".join(ends) + "   — valid readings", _NOTE), Spacer(1, 3)]
+    return [*out, _legend(m.get("lo"), m.get("hi"))]
 
 
 def _areas(areas: list[dict]) -> list:
