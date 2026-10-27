@@ -22,6 +22,7 @@ from ui_common import (
     status_chip,
 )
 from views.state import PageState
+from views.welcome import welcome_view
 
 _SORTS = {"updated": "Last updated", "created": "Newest first", "name": "Name", "files": "Most files"}
 _COLUMNS = [("Name", ""), ("Model", ""), ("Files", "r"), ("Avg quality", ""), ("Status", ""),
@@ -115,12 +116,8 @@ def sessions_view(state: PageState) -> None:
                     ui.menu_item(label, _sort).mark(marker("sort", key))
         button("New session", lambda: new_session_dialog(state), kind="primary", icon="add")
 
-    if not rows:
-        with div("empty"):
-            ui.icon("content_paste_search")
-            div("empty-title", text="No sessions yet")
-            div(text="Create a session, then add CSV or Excel thickness grids to it.")
-            button("New session", lambda: new_session_dialog(state), kind="primary", icon="add")
+    if not rows:   # first start (or everything deleted): what the app does and how to try it
+        welcome_view(state, lambda: new_session_dialog(state))
         return
 
     with div("toolbar"):

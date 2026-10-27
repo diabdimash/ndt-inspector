@@ -11,9 +11,9 @@ from nicegui.page_arguments import PageArguments
 
 from services import sessions as session_service
 from services import system
-from ui_common import button, div, initials, marker, span
+from ui_common import ICON_SMALL_SVG, button, div, initials, marker, span
 from version import __version__ as VERSION
-from views import lifecycle, review, session, sessions, settings, upload
+from views import lifecycle, review, session, sessions, settings, tour, upload
 from views.lifecycle import quit_button
 from views.state import PageState
 from views.updates import check_now, update_banner
@@ -123,11 +123,14 @@ def build(state: PageState) -> None:
         state.view = "sessions"
         sessions.sessions_view(state)
 
-    def _session_page(sid: str):
+    def _session_page(sid: str, args: PageArguments):
         first_load["done"] = True
         state.view = "session"
         if state.ensure_session(sid):
             session.session_view(state)
+            if args.query_parameters.get("tour"):   # from the welcome page or Settings
+                state.refresh_nav()
+                ui.timer(0.6, tour.run, once=True)
         else:
             _missing_session(state)
 
@@ -170,7 +173,7 @@ def build(state: PageState) -> None:
     with div("app"):
         with ui.element("nav").classes("sidebar").props('aria-label="Main"'):
             with div("brand"):
-                div("brand-mark", text="N")
+                ui.html(ICON_SMALL_SVG.read_text(encoding="utf-8")).classes("brand-mark")
                 span("NDT Inspector", "brand-name")
                 _history_buttons()
             sidebar()

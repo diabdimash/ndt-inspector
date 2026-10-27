@@ -14,7 +14,7 @@ import webbrowser
 from nicegui import app, ui
 
 from services import sessions as session_service
-from ui_common import STYLESHEET
+from ui_common import ICON, STYLESHEET
 from version import __version__ as VERSION
 from views import lifecycle, shell
 from views.state import PageState
@@ -99,6 +99,6 @@ def run():
         show=False,         # lifecycle opens the browser with the access key
         native=window,
         window_size=(1440, 900) if window else None,
-        favicon="",
+        favicon=ICON,       # browser tab, and the window's title bar and taskbar button
         storage_secret=secrets.token_hex(16),   # nothing persistent is stored
     )

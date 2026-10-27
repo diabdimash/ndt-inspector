@@ -53,6 +53,16 @@ body { font-size: 13px; line-height: 1.4; }
 .hidden { display: none !important; }
 .link { color: var(--accent); cursor: pointer; text-decoration: none; }
 .link:hover { color: var(--accent-hover); }
+
+/* A small form inside a menu (bulk threshold, A-scan file) */
+.menu-form { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; min-width: 260px; font-size: 13px; }
+.menu-form.wide { width: 420px; }
+.menu-title { font-weight: 600; }
+.menu-row { display: flex; align-items: center; gap: 8px; }
+.menu-row .fld { flex: 1; }
+.fld input[type=number]::-webkit-inner-spin-button,
+.fld input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.fld input[type=number] { -moz-appearance: textfield; appearance: textfield; }
 .c-good { color: var(--good) !important; }
 .c-warn { color: var(--warn) !important; }
 .c-fail { color: var(--fail) !important; }
@@ -66,10 +76,8 @@ body { font-size: 13px; line-height: 1.4; }
   position: sticky; top: 0; height: 100vh; overflow-y: auto;
 }
 .brand { display: flex; align-items: center; gap: 8px; padding: 4px 8px 10px; }
-.brand-mark {
-  width: 22px; height: 22px; border-radius: 5px; background: var(--accent); color: #fff;
-  display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600;
-}
+.brand-mark { width: 22px; height: 22px; flex: 0 0 22px; }
+.brand-mark svg { display: block; width: 100%; height: 100%; }
 .brand-name { font-size: 13px; font-weight: 600; }
 .hist { margin-left: auto; display: flex; gap: 2px; }
 .hist .q-btn.btn-icon { width: 24px; height: 24px; min-height: 24px; }
@@ -707,3 +715,39 @@ img.cscan { display: block; height: 260px; width: 100%; max-width: none; image-r
 .tab { transition: color .15s ease, border-color .2s ease; }
 .chart path.pline { transition: d .35s cubic-bezier(.2, .8, .2, 1); }
 .chart g circle { animation: ndt-fade .3s ease-out; }
+
+/* ── Welcome page (first start) ─────────────────── */
+.welcome { max-width: 980px; padding: 40px 40px 48px; display: flex; flex-direction: column; gap: 16px; }
+.welcome-title { font-size: 24px; font-weight: 600; letter-spacing: -.01em; }
+.welcome-text { color: var(--text-2); font-size: 14px; line-height: 1.55; max-width: 640px; }
+.welcome-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 8px 0; }
+.welcome-step { border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 13px; line-height: 1.45; }
+.welcome-art { height: 64px; border-radius: 6px; background: #F6F8FD; display: flex; align-items: center; justify-content: center; }
+.welcome-step-title { font-weight: 600; margin: 10px 0 3px; }
+@media (max-width: 900px) { .welcome { padding: 24px 16px; } .welcome-steps { grid-template-columns: repeat(2, 1fr); } }
+
+/* ── Guided tour (views/tour.py draws it in the browser) ── */
+.tour { position: fixed; inset: 0; z-index: 9000; }
+.tour-spot { position: fixed; border-radius: 8px; pointer-events: none; transition: all .2s ease;
+  box-shadow: 0 0 0 3px var(--accent), 0 0 0 9999px rgba(20, 20, 20, .45); }
+.tour-spot.none { left: 50% !important; top: 50% !important; width: 0 !important; height: 0 !important;
+  box-shadow: 0 0 0 9999px rgba(20, 20, 20, .45); }
+.tour-card { position: fixed; width: 320px; background: #fff; border-radius: 8px; padding: 14px 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .25); font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.tour-k { font-size: 11px; font-weight: 600; color: var(--accent); }
+.tour-t { font-size: 15px; font-weight: 600; color: var(--text); margin: 2px 0 4px; }
+.tour-row { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.tour-dots { display: flex; gap: 4px; margin-right: auto; }
+.tour-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+.tour-dots i.on { background: var(--accent); }
+.tour-btn { height: 28px; padding: 0 10px; border-radius: var(--radius); border: 1px solid var(--border-strong);
+  background: #fff; color: var(--text); font: 500 13px Inter, 'Segoe UI', system-ui, sans-serif; cursor: pointer; }
+.tour-btn:hover { background: var(--hover); }
+.tour-btn.ghost { border-color: transparent; color: var(--text-2); }
+.tour-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tour-btn.primary:hover { background: var(--accent-hover); }
+
+/* ── Settings › Help & about ────────────────────── */
+.help-card { display: flex; flex-direction: column; gap: 8px; max-width: 720px; margin-bottom: 12px; }
+.help-title { font-weight: 600; font-size: 14px; }
+.licence-text { white-space: pre-wrap; font-size: 12.5px; line-height: 1.5; max-height: 60vh; overflow: auto; color: var(--text-2); }

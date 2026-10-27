@@ -1,10 +1,15 @@
 """
-Excel export for NDT Inspector.
+Excel export for NDT Inspector, styled like the PDF record.
 
-Main table mirrors the session page UI exactly.
-Detail sheets provide organised per-file breakdown.
+The Summary sheet has the report facts (session, model, report number,
+date, software, prepared by), the key figures and one row per file; each
+file gets a sheet with its settings, its counts and, if asked for, its
+cells with their review. Figures are stored as numbers with number formats
+(so they sort, filter and add up), header rows are frozen and filtered, and
+every sheet prints landscape, one page wide, with page numbers.
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -13,42 +18,35 @@ import openpyxl
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
 
 from core.cleanliness import THRESHOLD_GOOD, THRESHOLD_WARNING
 from export.report_info import method_note, provenance
+from version import __version__
 
 _EXCEL_MAX_ROWS = 1_048_576
 
+# ── Colours & styles (the PDF's: monochrome, colour only on status) ─────────
 
-# ── Colours & styles ─────────────────────────────────────────────────────────
+_INK, _GREY, _RULE, _HEAD = "222222", "555555", "BDBDBD", "EDEDED"
+_STATUS = {"good": "16683A", "warning": "8A5300", "fail": "B42318"}
+_SIDE = Side(style="thin", color=_RULE)
+_BORDER = Border(left=_SIDE, right=_SIDE, top=_SIDE, bottom=_SIDE)
+_HEAD_FILL = PatternFill("solid", start_color=_HEAD, end_color=_HEAD)
+_HEAD_FONT = Font(name="Calibri", bold=True, size=9, color=_INK)
+_LABEL_FONT = Font(name="Calibri", size=9, color=_GREY)
+_VALUE_FONT = Font(name="Calibri", bold=True, size=10, color=_INK)
+_FIGURE_FONT = Font(name="Calibri", bold=True, size=14, color=_INK)
+_SECTION_FONT = Font(name="Calibri", bold=True, size=10, color=_INK)
+_NOTE_FONT = Font(name="Calibri", size=9, color=_GREY)
+_CENTER = Alignment(horizontal="center", vertical="center")
+_LEFT = Alignment(horizontal="left", vertical="center")
+_WRAP = Alignment(horizontal="left", vertical="top", wrap_text=True)
 
-_PRIMARY     = "1e3a5f"
-_HDR_FONT    = Font(bold=True, color="FFFFFF", size=10)
-_HDR_FILL    = PatternFill(start_color=_PRIMARY, end_color=_PRIMARY, fill_type="solid")
-_GOOD_FILL   = PatternFill(start_color="dcfce7", end_color="dcfce7", fill_type="solid")
-_WARN_FILL   = PatternFill(start_color="fef3c7", end_color="fef3c7", fill_type="solid")
-_FAIL_FILL   = PatternFill(start_color="fee2e2", end_color="fee2e2", fill_type="solid")
-_STRIPE_FILL = PatternFill(start_color="f8fafc", end_color="f8fafc", fill_type="solid")
-_BORDER      = Border(*(Side(style="thin", color="d1d5db"),) * 4)
-_CTR         = Alignment(horizontal="center", vertical="center", wrap_text=True)
-_LEFT        = Alignment(horizontal="left",   vertical="center", wrap_text=True)
+_ISSUE_LABELS = {"empty": "Empty / zero", "negative": "Negative", "above": "High (above 120% of nominal)",
+                 "below_min": "Below threshold"}
+_ISSUE_ORDER = {"below_min": 0, "negative": 1, "above": 2, "empty": 3}
 
-_GOOD_FONT   = Font(bold=True, color="16a34a")
-_WARN_FONT   = Font(bold=True, color="d97706")
-_FAIL_FONT   = Font(bold=True, color="dc2626")
-_MUTED_FONT  = Font(size=9, color="888888")
-_SECTION_FONT = Font(bold=True, size=10, color=_PRIMARY)
-
-
-def _status_fill(s):
-    return {"good": _GOOD_FILL, "warning": _WARN_FILL}.get(s, _FAIL_FILL)
-
-def _status_font(s):
-    return {"good": _GOOD_FONT, "warning": _WARN_FONT}.get(s, _FAIL_FONT)
-
-def _fmt(val, suffix="", d=1):
-    if val is None: return "—"
-    return f"{val:.{d}f}{suffix}"
 
 def _num_key(label):
     """Sort position labels numerically when they are numbers ("12" after "6")."""
@@ -57,13 +55,6 @@ def _num_key(label):
     except (TypeError, ValueError):
         return (1, 0.0, str(label))
 
-def _count_pct(count, pct):
-    """Format as 'count\npct%' like the UI table."""
-    p = f"{pct:.1f}%" if pct is not None else ""
-    return f"{count:,}\n{p}"
-
-
-# ── Public API ───────────────────────────────────────────────────────────────
 
 def _clean(obj: Any) -> Any:
     """Remove characters Excel cannot store (they would abort the export)."""
@@ -87,258 +78,240 @@ def _no_formulas(wb) -> None:
                     c.data_type = "s"
 
 
+def _pct(count: int, total: int) -> float | None:
+    return count / total if total else None
+
+
+def _print_setup(ws: Worksheet, title_rows: str | None = None) -> None:
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_margins.left = ws.page_margins.right = 0.4
+    ws.page_margins.top = ws.page_margins.bottom = 0.5
+    ws.oddFooter.left.text = "&8NDT Inspector — data quality only, not a pipe-integrity assessment"
+    ws.oddFooter.right.text = "&8Page &P of &N"
+    if title_rows:
+        ws.print_title_rows = title_rows
+    ws.sheet_view.showGridLines = False
+
+
+def _table(ws: Worksheet, row: int, headers: list[str], widths: Sequence[float] | None = None) -> int:
+    """Write a header row at ``row``; returns the first data row."""
+    for col, h in enumerate(headers, 1):
+        c = ws.cell(row=row, column=col, value=h)
+        c.font, c.fill, c.border = _HEAD_FONT, _HEAD_FILL, _BORDER
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        if widths:
+            ws.column_dimensions[get_column_letter(col)].width = widths[col - 1]
+    ws.row_dimensions[row].height = 28
+    return row + 1
+
+
+def _put(ws: Worksheet, row: int, col: int, value: Any, fmt: str | None = None,
+         align: Alignment = _CENTER, font: Font | None = None) -> None:
+    c = ws.cell(row=row, column=col, value=value)
+    c.border, c.alignment = _BORDER, align
+    c.font = font or Font(name="Calibri", size=10, color=_INK)
+    if fmt:
+        c.number_format = fmt
+
+
+def _label_value(ws: Worksheet, row: int, col: int, label: str, value: Any) -> None:
+    ws.cell(row=row, column=col, value=label).font = _LABEL_FONT
+    v = ws.cell(row=row, column=col + 1, value=value)
+    v.font, v.alignment = _VALUE_FONT, _LEFT
+
+
+def _summary(ws: Worksheet, files: list[dict], session: str, model: str, generated_by: str,
+             number: str, now: datetime) -> None:
+    ws.title = "Summary"
+    ws["A1"] = "UT wall-thickness data — quality report"
+    ws["A1"].font = Font(name="Calibri", bold=True, size=15, color=_INK)
+    facts = [("Session", session or "Untitled session"), ("Model", model or "—"), ("Report no.", number),
+             ("Date", now.strftime("%d %b %Y, %H:%M")), ("Software", f"NDT Inspector {__version__}"),
+             ("Prepared by", generated_by or "—")]
+    for i, (k, v) in enumerate(facts):
+        _label_value(ws, 3 + i % 3, 1 + (i // 3) * 4, k, v)
+
+    # Key figures
+    n = len(files)
+    good = sum(f.get("status") == "good" for f in files)
+    warn = sum(f.get("status") == "warning" for f in files)
+    avg = sum(f.get("quality_pct", 0) for f in files) / n / 100 if n else 0
+    with_min = [f for f in files if f.get("min_value") is not None]
+    thinnest = min(with_min, key=lambda f: f["min_value"]) if with_min else None
+    figures = [("FILES", n, "0"), ("AVERAGE QUALITY", avg, "0.0%"),
+               ("GOOD / WARNING / FAIL", f"{good} / {warn} / {n - good - warn}", None),
+               ("THINNEST VALID READING", f"{thinnest['min_value']:.2f} mm" if thinnest else "—", None)]
+    for i, (label, value, fmt) in enumerate(figures):
+        col = 1 + i * 3
+        ws.cell(row=7, column=col, value=label).font = _LABEL_FONT
+        c = ws.cell(row=8, column=col, value=value)
+        c.font, c.alignment = _FIGURE_FONT, _LEFT
+        if fmt:
+            c.number_format = fmt
+    if thinnest:
+        ws.cell(row=9, column=10, value=thinnest["filename"]).font = _NOTE_FONT
+    ws.cell(row=9, column=7, value=f"Good ≥ {THRESHOLD_GOOD:g}%, Warning ≥ {THRESHOLD_WARNING:g}%").font = _NOTE_FONT
+
+    # Results per file
+    ws.cell(row=11, column=1, value="RESULTS PER FILE").font = _SECTION_FONT
+    head = ["#", "File", "Pipe type", "Nominal (in)", "Grid", "Cells", "Valid", "Valid %", "Empty", "Empty %",
+            "High", "High %", "< Threshold", "< Threshold %", "Confirmed real", "Min (mm)", "Max (mm)",
+            "Threshold (mm)", "Quality", "Status"]
+    widths = [5, 34, 18, 11, 11, 10, 10, 9, 9, 9, 8, 8, 11, 11, 10, 9, 9, 11, 9, 9]
+    hr = 12
+    r = _table(ws, hr, head, widths)
+    for i, f in enumerate(files, 1):
+        total = f.get("total_cells", 0)
+        pipe = f.get("pipe_type_name") or f.get("pipe_type", "")
+        if f.get("joint_type") not in (None, "", "Standard"):
+            pipe += f" · {f['joint_type']}"
+        status = f.get("status", "fail")
+        values: list[tuple[Any, str | None]] = [
+            (i, "0"), (f.get("filename", ""), None), (pipe, None), (f.get("nominal_in"), "0.000"),
+            (f.get("grid_size", ""), None), (total, "#,##0"), (f.get("valid_cells", 0), "#,##0"),
+            (_pct(f.get("valid_cells", 0), total), "0.0%"), (f.get("empty_count", 0), "#,##0"),
+            (_pct(f.get("empty_count", 0), total), "0.0%"), (f.get("above_threshold_count", 0), "#,##0"),
+            (_pct(f.get("above_threshold_count", 0), total), "0.0%"), (f.get("below_minimum_count", 0), "#,##0"),
+            (_pct(f.get("below_minimum_count", 0), total), "0.0%"), (f.get("below_min_real_count", 0), "#,##0"),
+            (f.get("min_value"), "0.00"), (f.get("max_value"), "0.00"), (f.get("minimum_mm_used"), "0.00"),
+            ((f.get("quality_pct") or 0) / 100, "0.0%"), (status.upper(), None),
+        ]
+        for col, (v, fmt) in enumerate(values, 1):
+            _put(ws, r, col, "—" if v is None else v, fmt, _LEFT if col in (2, 3) else _CENTER)
+        ws.cell(row=r, column=20).font = Font(name="Calibri", bold=True, size=10, color=_STATUS.get(status, _INK))
+        ws.cell(row=r, column=19).font = Font(name="Calibri", bold=True, size=10, color=_INK)
+        r += 1
+    if files:
+        ws.auto_filter.ref = f"A{hr}:{get_column_letter(len(head))}{r - 1}"
+    ws.freeze_panes = ws.cell(row=hr + 1, column=3)
+
+    # Method, provenance and sign-off
+    r += 1
+    ws.cell(row=r, column=1, value="METHOD AND LIMITATIONS").font = _SECTION_FONT
+    ws.cell(row=r + 1, column=1, value=method_note()).font = _NOTE_FONT
+    ws.cell(row=r + 2, column=1, value="High = above 120% of nominal. Thicknesses in mm. This report describes "
+            "the quality of the inspection data only; it is not a fitness-for-service or pipe-integrity "
+            "assessment and must be reviewed by qualified personnel.").font = _NOTE_FONT
+    ws.cell(row=r + 3, column=1, value=provenance(generated_by)).font = _NOTE_FONT
+    r += 5
+    for i, (label, name) in enumerate((("PREPARED BY", generated_by), ("REVIEWED BY", ""), ("APPROVED BY", ""))):
+        col = 2 + i * 6 if i else 1
+        ws.cell(row=r, column=col, value=label).font = _LABEL_FONT
+        ws.cell(row=r + 1, column=col, value=name or None).font = _VALUE_FONT
+        ws.cell(row=r + 3, column=col, value="Signature / date").font = _NOTE_FONT
+    _print_setup(ws, f"{hr}:{hr}")
+
+
+def _file_sheet(wb, idx: int, f: dict) -> None:
+    fname = f.get("filename", "Unknown")
+    sheet_name = fname[:28] + "…" if len(fname) > 31 else fname
+    sheet_name = "".join(c for c in sheet_name if c not in r'\/*?:[]')
+    try:
+        ws = wb.create_sheet(title=sheet_name)
+    except ValueError:
+        ws = wb.create_sheet(title=f"File_{idx}")
+    status = f.get("status", "fail")
+    ws.sheet_properties.tabColor = _STATUS.get(status, _INK)
+    ws["A1"] = fname
+    ws["A1"].font = Font(name="Calibri", bold=True, size=14, color=_INK)
+    s = ws.cell(row=2, column=1, value=f"{f.get('quality_pct', 0):.1f}% · {status.upper()}")
+    s.font = Font(name="Calibri", bold=True, size=11, color=_STATUS.get(status, _INK))
+
+    total = f.get("total_cells", 0)
+    pipe = f.get("pipe_type_name") or f.get("pipe_type", "")
+    settings = [("Pipe type", pipe), ("Joint", f.get("joint_type") or "—"),
+                ("Nominal", f"{f.get('nominal_in') or 0:.3f} in · {f.get('nominal_mm') or 0:.2f} mm"),
+                ("Threshold", f"{f['minimum_mm_used']:.2f} mm" if f.get("minimum_mm_used") else "Not set"),
+                ("Grid", f"{f.get('grid_size', '')} (positions × angles)"),
+                ("File SHA-256", f.get("file_sha256") or "not recorded (uploaded before v2.2.1)")]
+    ws.cell(row=4, column=1, value="SETTINGS").font = _SECTION_FONT
+    for i, (k, v) in enumerate(settings):
+        _label_value(ws, 5 + i, 1, k, v)
+
+    counts: list[tuple[str, Any, Any]] = [
+        ("Cells", total, None), ("Valid", f.get("valid_cells", 0), _pct(f.get("valid_cells", 0), total)),
+        ("Empty / zero", f.get("empty_count", 0), _pct(f.get("empty_count", 0), total)),
+        ("Negative", f.get("negative_count", 0), _pct(f.get("negative_count", 0), total)),
+        ("High (above 120% of nominal)", f.get("above_threshold_count", 0),
+         _pct(f.get("above_threshold_count", 0), total)),
+        ("Below threshold", f.get("below_minimum_count", 0), _pct(f.get("below_minimum_count", 0), total)),
+        ("Confirmed real (counted valid)", f.get("below_min_real_count", 0),
+         _pct(f.get("below_min_real_count", 0), total)),
+    ]
+    ws.cell(row=12, column=1, value="CELLS").font = _SECTION_FONT
+    r = _table(ws, 13, ["", "Count", "Share"])
+    for label, count, share in counts:
+        _put(ws, r, 1, label, None, _LEFT)
+        _put(ws, r, 2, count, "#,##0")
+        _put(ws, r, 3, "" if share is None else share, "0.0%")
+        r += 1
+    r += 1
+    ws.cell(row=r, column=1, value="WALL THICKNESS").font = _SECTION_FONT
+    for i, (k, key) in enumerate((("Minimum", "min_value"), ("Maximum", "max_value"), ("Mean", "mean_value"))):
+        v = f.get(key)
+        _label_value(ws, r + 1 + i, 1, k, "—" if v is None else round(v, 2))
+        ws.cell(row=r + 1 + i, column=2).number_format = '0.00" mm"'
+    r += 5
+
+    cells = f.get("problem_cells") or []
+    if cells:
+        room = _EXCEL_MAX_ROWS - r - 3
+        truncated = len(cells) - room if len(cells) > room else 0
+        title = f"CELLS — {len(cells):,}"
+        if truncated:
+            title += f" (first {room:,} shown, {truncated:,} omitted: Excel row limit)"
+        ws.cell(row=r, column=1, value=title).font = _SECTION_FONT
+        with_review = any(c["issue"] == "below_min" for c in cells)
+        head = ["Position", "Angle", "Thickness (mm)", "Issue"] + (
+            ["Review", "Reviewer", "Reviewed", "On the A-scan (mm)"] if with_review else [])
+        hr = r + 1
+        r = _table(ws, hr, head)
+        ordered = sorted(cells, key=lambda c: (_ISSUE_ORDER.get(c["issue"], 9),
+                                               c["value"] if c["issue"] == "below_min" and c["value"] is not None
+                                               else 0, _num_key(c["row"]), _num_key(c["col"])))
+        for c in ordered[:room] if truncated else ordered:
+            _put(ws, r, 1, c["row"])
+            _put(ws, r, 2, c["col"])
+            _put(ws, r, 3, c["value"] if c["value"] is not None else "—", "0.00")
+            _put(ws, r, 4, _ISSUE_LABELS.get(c["issue"], c["issue"]), None, _LEFT)
+            if with_review:
+                review = c.get("review") or "Not reviewed" if c["issue"] == "below_min" else ""
+                _put(ws, r, 5, review, None, _LEFT,
+                     Font(name="Calibri", size=10, bold=review == "Real",
+                          color=_STATUS["fail"] if review == "Real" else _INK))
+                _put(ws, r, 6, c.get("reviewer") or "", None, _LEFT)
+                _put(ws, r, 7, c.get("reviewed_at") or "")
+                _put(ws, r, 8, c.get("measured_mm") or "", "0.000")
+            r += 1
+        ws.auto_filter.ref = f"A{hr}:{get_column_letter(len(head))}{r - 1}"
+        ws.freeze_panes = ws.cell(row=hr + 1, column=1)
+        _print_setup(ws, f"{hr}:{hr}")
+    else:
+        _print_setup(ws)
+    for col, width in zip("ABCDEFGH", (30, 14, 14, 24, 14, 18, 17, 18), strict=True):
+        ws.column_dimensions[col].width = width
+
+
 def export_to_excel(
     files_data: list[dict[str, Any]],
     output_path: Path,
     include_details: bool = True,
     session_name: str = "",
     generated_by: str = "",
+    model: str = "",
 ) -> Path:
     files_data = _clean(files_data)
-    session_name = _clean(session_name)
-    generated_by = _clean(generated_by)
+    session_name, generated_by, model = _clean(session_name), _clean(generated_by), _clean(model)
+    now = datetime.now()
     wb = openpyxl.Workbook()
-
-    # ══════════════════════════════════════════════════════════════════════
-    #  SUMMARY SHEET
-    # ══════════════════════════════════════════════════════════════════════
-    ws = wb.active
-    ws.title = "Summary"
-    ws.sheet_properties.tabColor = _PRIMARY
-
-    # Title
-    title = session_name or "NDT Data Quality Report"
-    ws["A1"] = title
-    ws["A1"].font = Font(bold=True, size=16, color=_PRIMARY)
-    ws.merge_cells("A1:H1")
-
-    ws["A2"] = (f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  \u00B7  "
-                f"{provenance(generated_by)}")
-    ws["A2"].font = Font(italic=True, color="888888", size=9)
-    ws["A3"] = method_note()
-    ws["A3"].font = Font(italic=True, color="888888", size=9)
-
-    # Summary stats row
-    n = len(files_data)
-    good = sum(1 for f in files_data if f.get("status") == "good")
-    warn = sum(1 for f in files_data if f.get("status") == "warning")
-    fail = sum(1 for f in files_data if f.get("status") == "fail")
-    avg_q = sum(f.get("quality_pct", 0) for f in files_data) / n if n else 0
-
-    g, w = f"{THRESHOLD_GOOD:g}", f"{THRESHOLD_WARNING:g}"
-    stat_labels = ["Files Analysed", "Avg Quality", f"Good (≥{g}%)", f"Warning ({w}–{g}%)", f"Failed (<{w}%)"]
-    stat_values = [str(n), f"{avg_q:.1f}%", str(good), str(warn), str(fail)]
-    stat_fills  = [None, None, _GOOD_FILL, _WARN_FILL, _FAIL_FILL]
-
-    for col, (lbl, val, fill) in enumerate(zip(stat_labels, stat_values, stat_fills, strict=True), 1):
-        lc = ws.cell(row=4, column=col, value=lbl)
-        lc.font, lc.fill, lc.alignment, lc.border = _HDR_FONT, _HDR_FILL, _CTR, _BORDER
-        vc = ws.cell(row=5, column=col, value=val)
-        vc.font = Font(bold=True, size=12)
-        vc.alignment, vc.border = _CTR, _BORDER
-        if fill:
-            vc.fill = fill
-
-    # ── Main table (mirrors UI) ──────────────────────────────────────────
-    hdr_row = 7
-    headers = ["#", "Filename", "Type", "Nom", "Quality", "Status",
-               "Total", "Valid", "Empty", "High", "<Min",
-               "Min", "Max", "Thres"]
-    widths  = [5, 40, 8, 9, 10, 10,
-               13, 13, 13, 13, 13,
-               9, 9, 9]
-
-    for col, (h, width) in enumerate(zip(headers, widths, strict=True), 1):
-        c = ws.cell(row=hdr_row, column=col, value=h)
-        c.font, c.fill, c.alignment, c.border = _HDR_FONT, _HDR_FILL, _CTR, _BORDER
-        ws.column_dimensions[get_column_letter(col)].width = width
-
-    for idx, fd in enumerate(files_data, 1):
-        r = hdr_row + idx
-        status = fd.get("status", "fail")
-        stripe = _STRIPE_FILL if idx % 2 == 0 else None
-
-        vals = [
-            str(idx),
-            fd.get("filename", ""),
-            fd.get("pipe_type", ""),
-            f'{fd.get("nominal_in", 0):.3f}"',
-            f'{fd.get("quality_pct", 0):.1f}%',
-            status.upper(),
-            str(fd.get("total_cells", 0)),
-            _count_pct(fd.get("valid_cells", 0),    fd.get("quality_pct")),
-            _count_pct(fd.get("empty_count", 0),     fd.get("empty_pct")),
-            _count_pct(fd.get("above_threshold_count", 0), fd.get("above_threshold_pct")),
-            _count_pct(fd.get("below_minimum_count", 0),   fd.get("below_minimum_pct")),
-            _fmt(fd.get("min_value"), "", 1),
-            _fmt(fd.get("max_value"), "", 1),
-            _fmt(fd.get("minimum_mm_used"), "", 1) if fd.get("minimum_mm_used") else "—",
-        ]
-
-        for col, v in enumerate(vals, 1):
-            c = ws.cell(row=r, column=col, value=v)
-            c.border = _BORDER
-            c.alignment = _CTR if col != 2 else _LEFT
-
-            if stripe and col not in (5, 6):
-                c.fill = stripe
-
-            # Quality + Status cells get status colour
-            if col == 5:
-                c.fill = _status_fill(status)
-                c.font = Font(bold=True, size=10)
-            elif col == 6:
-                c.fill = _status_fill(status)
-                c.font = _status_font(status)
-
-    # Row height for count+pct lines
-    for r in range(hdr_row + 1, hdr_row + len(files_data) + 1):
-        ws.row_dimensions[r].height = 32
-
-    # ══════════════════════════════════════════════════════════════════════
-    #  DETAIL SHEETS
-    # ══════════════════════════════════════════════════════════════════════
+    _summary(wb.active, files_data, session_name, model, generated_by, now.strftime("NDT-%Y%m%d-%H%M"), now)
     if include_details:
-        for idx, fd in enumerate(files_data, 1):
-            fname = fd.get("filename", "Unknown")
-            sheet_name = fname[:28] + "…" if len(fname) > 31 else fname
-            sheet_name = "".join(c for c in sheet_name if c not in r'\/*?:[]')
-            try:
-                wsd = wb.create_sheet(title=sheet_name)
-            except ValueError:
-                wsd = wb.create_sheet(title=f"File_{idx}")
-
-            status = fd.get("status", "fail")
-            wsd.sheet_properties.tabColor = (
-                "22c55e" if status == "good" else "f59e0b" if status == "warning" else "ef4444"
-            )
-
-            # ── File title ───────────────────────────────────────────────
-            wsd["A1"] = fname
-            wsd["A1"].font = Font(bold=True, size=14, color=_PRIMARY)
-            wsd.merge_cells("A1:D1")
-
-            quality_str = f'{fd.get("quality_pct", 0):.1f}%'
-            wsd["A2"] = f"{quality_str}  —  {status.upper()}"
-            wsd["A2"].font = Font(bold=True, size=12,
-                                  color="22c55e" if status == "good"
-                                  else "d97706" if status == "warning" else "dc2626")
-
-            # ── Sections ─────────────────────────────────────────────────
-            row = 4
-
-            def _section(title, items, wsd=wsd):
-                nonlocal row
-                wsd.cell(row=row, column=1, value=title).font = _SECTION_FONT
-                row += 1
-                for label, value in items:
-                    wsd.cell(row=row, column=1, value=label).font = Font(color="555555")
-                    wsd.cell(row=row, column=2, value=value).font = Font(bold=True)
-                    wsd.cell(row=row, column=1).border = _BORDER
-                    wsd.cell(row=row, column=2).border = _BORDER
-                    row += 1
-                row += 1
-
-            _section("Pipe Information", [
-                ("Pipe Type",     fd.get("pipe_type", "")),
-                ("Nominal",       f'{_fmt(fd.get("nominal_in"), chr(34), 3)}  ({_fmt(fd.get("nominal_mm"), " mm", 2)})'),
-                ("Min Real",      _fmt(fd.get("minimum_mm_used"), " mm", 2) if fd.get("minimum_mm_used") else "—"),
-                ("File SHA-256",  fd.get("file_sha256") or "not recorded (uploaded before v2.2.1)"),
-            ])
-
-            _section("Wall Thickness (mm)", [
-                ("Minimum",  _fmt(fd.get("min_value"),  " mm", 2)),
-                ("Maximum",  _fmt(fd.get("max_value"),  " mm", 2)),
-                ("Mean",     _fmt(fd.get("mean_value"), " mm", 2)),
-            ])
-
-            _section("Cell Counts", [
-                ("Total Cells",   f'{fd.get("total_cells", 0):,}'),
-                ("Valid Cells",   f'{fd.get("valid_cells", 0):,}'),
-                ("Filtered Out",  f'{fd.get("total_filtered", 0):,}'),
-            ])
-
-            _section("Issue Breakdown", [
-                ("Empty / Zero",    f'{fd.get("empty_count", 0):,}  ({_fmt(fd.get("empty_pct"), "%")})'),
-                ("Negative",        f'{fd.get("negative_count", 0):,}  ({_fmt(fd.get("negative_pct"), "%")})'),
-                ("Above Threshold", f'{fd.get("above_threshold_count", 0):,}  ({_fmt(fd.get("above_threshold_pct"), "%")})'),
-                ("Below Minimum",   f'{fd.get("below_minimum_count", 0):,}  ({_fmt(fd.get("below_minimum_pct"), "%")})'),
-                ("Below Min, confirmed real (counted valid)",
-                 f'{fd.get("below_min_real_count", 0):,}  ({_fmt(fd.get("below_min_real_pct"), "%")})'),
-            ])
-
-            # ── Problem cells table ──────────────────────────────────────
-            cells = fd.get("problem_cells", [])
-            if cells:
-                # Keep within Excel's sheet row limit (header + note rows)
-                room = _EXCEL_MAX_ROWS - row - 3
-                truncated = len(cells) - room if len(cells) > room else 0
-                title = f"Problematic Cells ({len(cells):,})"
-                if truncated:
-                    title += f" — first {room:,} shown, {truncated:,} omitted (Excel row limit)"
-                wsd.cell(row=row, column=1, value=title).font = _SECTION_FONT
-                row += 1
-
-                _ISSUE_LABELS = {
-                    "empty": "Empty/Zero", "negative": "Negative",
-                    "above": "Above Threshold", "below_min": "Below Minimum",
-                }
-
-                with_review = any(c["issue"] == "below_min" for c in cells)
-                heads = ["Row", "Col", "Value (mm)", "Issue"] + (
-                    ["Review", "Reviewer", "Reviewed", "Measured (mm)"] if with_review else [])
-                for col, h in enumerate(heads, 1):
-                    c = wsd.cell(row=row, column=col, value=h)
-                    c.font, c.fill, c.alignment, c.border = _HDR_FONT, _HDR_FILL, _CTR, _BORDER
-                row += 1
-
-                _ISSUE_FILLS = {
-                    "empty":     PatternFill(start_color="e5e7eb", end_color="e5e7eb", fill_type="solid"),
-                    "negative":  PatternFill(start_color="fecaca", end_color="fecaca", fill_type="solid"),
-                    "above":     PatternFill(start_color="fed7aa", end_color="fed7aa", fill_type="solid"),
-                    "below_min": PatternFill(start_color="fde68a", end_color="fde68a", fill_type="solid"),
-                }
-
-                issue_order = {"empty": 0, "negative": 1, "above": 2, "below_min": 3}
-                cells_sorted = sorted(cells, key=lambda c: (
-                    issue_order.get(c["issue"], 9), _num_key(c["row"]), _num_key(c["col"])
-                ))
-                if truncated:
-                    cells_sorted = cells_sorted[:room]
-
-                for cell in cells_sorted:
-                    issue = cell["issue"]
-                    wsd.cell(row=row, column=1, value=cell["row"]).alignment = _CTR
-                    wsd.cell(row=row, column=2, value=cell["col"]).alignment = _CTR
-                    wsd.cell(row=row, column=3, value=f'{cell["value"]:.2f}' if cell["value"] is not None else "—").alignment = _CTR
-                    ic = wsd.cell(row=row, column=4, value=_ISSUE_LABELS.get(issue, issue))
-                    ic.alignment = _LEFT
-                    fill = _ISSUE_FILLS.get(issue)
-                    if fill:
-                        ic.fill = fill
-                    if with_review and issue == "below_min":
-                        rc = wsd.cell(row=row, column=5, value=cell.get("review") or "Not reviewed")
-                        rc.alignment = _LEFT
-                        if cell.get("review") == "Real":
-                            rc.fill = _GOOD_FILL
-                        if cell.get("review"):
-                            wsd.cell(row=row, column=6, value=cell.get("reviewer") or "")
-                            wsd.cell(row=row, column=7, value=cell.get("reviewed_at") or "")
-                            m = cell.get("measured_mm")
-                            wsd.cell(row=row, column=8, value=f"{m:.3f}" if m else "").alignment = _CTR
-                    row += 1
-
-                row += 1
-
-            wsd.column_dimensions["A"].width = 20
-            wsd.column_dimensions["B"].width = 32
-            wsd.column_dimensions["C"].width = 14
-            wsd.column_dimensions["D"].width = 18
-            wsd.column_dimensions["E"].width = 14
-            wsd.column_dimensions["F"].width = 16
-            wsd.column_dimensions["G"].width = 17
-            wsd.column_dimensions["H"].width = 14
-
+        for idx, f in enumerate(files_data, 1):
+            _file_sheet(wb, idx, f)
     _no_formulas(wb)
     wb.save(output_path)
     return output_path

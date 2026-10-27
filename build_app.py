@@ -218,7 +218,7 @@ def build_exe(source_dir, app_name):
             cmd.extend(["--add-data", f"{source_dir / data_dir}{sep}{data_dir}"])
 
     # Icon
-    icon = ROOT / "icon.ico"
+    icon = ROOT / "assets" / "icon.ico"
     if icon.exists():
         cmd.extend(["--icon", str(icon)])
 

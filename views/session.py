@@ -379,6 +379,16 @@ def _pipe_choices() -> list[tuple[str, str, str]]:
     return out
 
 
+def _threshold_now(files: list) -> str:
+    """What the selected files have now: 'Now 12.65 mm', 'None set yet' or a mix."""
+    values = [f.minimum_mm for f in files]
+    if len(set(values)) == 1:
+        return f"Now {values[0]:g} mm" if values[0] > 0 else "None set yet"
+    with_value = sum(v > 0 for v in values)
+    return f"{with_value} of {len(values)} have one, with different values" \
+        if len(set(v for v in values if v > 0)) > 1 else f"{with_value} of {len(values)} have one"
+
+
 def _selection_bar(state: PageState, table, selbar) -> None:
     sel = state.sel_files
     if not sel:
@@ -429,12 +439,11 @@ def _selection_bar(state: PageState, table, selbar) -> None:
                 ui.menu_item(label, lambda pt=pt, jt=jt: _set_pipe(pt, jt)).mark(
                     marker("bulk-pipe", preset_service.PIPE_TYPE_CODES.get(pt, pt), jt))
         with button("Threshold", kind="ghost", icon="straighten").mark("bulk-threshold"), \
-                ui.menu() as menu, div("menu-form"):
-            span("Threshold for " + files_txt, "muted")
+                ui.menu().props("anchor='top middle' self='bottom middle' :offset='[0, 8]'") as menu, \
+                div("menu-form"):
+            div("menu-title", text="Threshold for " + files_txt)
             current = {f.minimum_mm for f in sel}
-            value = field(ui.number(value=current.pop() if len(current) == 1 and sel[0].minimum_mm > 0
-                                    else None, min=0, step=0.01, suffix="mm"),
-                          "w-sm", "num-right").mark("bulk-threshold-value")
+            span(_threshold_now(sel), "muted")
 
             async def _apply():
                 if value.value is None:
@@ -442,13 +451,18 @@ def _selection_bar(state: PageState, table, selbar) -> None:
                     return
                 menu.close()
                 await _set_threshold(float(value.value))
-            with div("chip-row"):
+            with div("menu-row"):
+                value = field(ui.number(value=next(iter(current)) if len(current) == 1 and sel[0].minimum_mm > 0
+                                        else None, min=0, step=0.01, suffix="mm", placeholder="e.g. 12.65"),
+                              "w-md", "num-right").props("autofocus").mark("bulk-threshold-value")
+                value.on("keydown.enter", _apply)
                 button("Set", _apply, kind="primary").mark("bulk-threshold-set")
 
+            if any(f.minimum_mm > 0 for f in sel):
                 async def _remove():
                     menu.close()
                     await _set_threshold(None)
-                button("Remove", _remove, kind="ghost")
+                span("Remove threshold", "link").on("click", _remove).mark("bulk-threshold-remove")
         to_review = [f for f in sel if f.stats and f.stats.below_minimum]
         if to_review:
             cells = sum(f.stats.below_minimum for f in to_review if f.stats)

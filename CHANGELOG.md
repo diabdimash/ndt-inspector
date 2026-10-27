@@ -3,6 +3,28 @@
 All notable changes to NDT Inspector. Versions follow MAJOR.MINOR.PATCH;
 the version in `version.py` and the release tag must match.
 
+## 2.5.0
+
+- An app icon (a thickness map with one cell below the threshold) on the
+  program, the installer, the window, the taskbar and the sidebar.
+- PDF report rebuilt as a formal inspection record: a ruled header on every
+  page (report number, session, model, date, software, page x of y), the
+  key figures, the results per file, the method and limitations and a
+  Prepared / Reviewed / Approved sign-off block; then a page per file with
+  its settings, cell map, thin areas and the cells below its threshold
+  (thinnest first) with their review. Numbers round like Excel's.
+- Excel report in the same style: report facts and key figures on the
+  Summary sheet, figures stored as numbers (they sort, filter and add up),
+  header rows frozen and filtered, every sheet set to print landscape on
+  one page width with page numbers.
+- First start shows a welcome page: what the app does in four steps, a
+  sample session to try everything on (sample grids, a threshold and a
+  matching A-scan) and a one-minute guided tour over the real screens.
+  Both are in Settings → Help & about, which also shows the licence and
+  opens the open-source notices.
+- The Threshold menu of the selection bar is laid out properly again
+  (current value, Enter to set, Remove only when there is one).
+
 ## 2.4.1
 
 - NDT Inspector opens in a window of its own instead of a browser tab, and

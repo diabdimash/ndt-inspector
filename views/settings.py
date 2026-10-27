@@ -1,4 +1,4 @@
-"""Settings: models and pipe types, updates, data folder, about."""
+"""Settings: models and pipe types, updates, data folder, help & about."""
 
 import os
 
@@ -6,15 +6,17 @@ from nicegui import ui
 
 from core.cleanliness import MM_PER_INCH
 from services import presets as preset_service
+from services import sample as sample_service
 from services import system
 from ui_common import button, chip, confirm, div, field, marker, new_dialog, notify, span
 from version import __version__ as VERSION
+from views import tour
 from views.sessions import th
 from views.state import PageState
 from views.updates import check_now
 
 _SECTIONS = [("models", "Models & pipe types"), ("updates", "Updates"), ("data", "Data"),
-             ("about", "About")]
+             ("about", "Help & about")]
 
 
 def settings_view(state: PageState) -> None:
@@ -207,11 +209,42 @@ def _data(state: PageState) -> None:
 
 def _about(state: PageState) -> None:
     with div():
-        div("page-title", text="About")
+        div("page-title", text="Help & about")
         div("page-sub", text=f"NDT Inspector {VERSION}. Scores ultrasonic thickness grids and keeps a "
                              "record of every A-scan review.")
-    with div("card", "card-pad"), div("kv"):
-        span("Licence", "k")
-        span("See LICENSE.txt next to the program")
-        span("Third-party software", "k")
-        span("See THIRD_PARTY_NOTICES.txt next to the program")
+
+    with div("card", "card-pad", "help-card"):
+        div("help-title", text="Getting started")
+        div("muted", text="The tour walks through a session, the cell map and the review in a minute, on "
+                          "the sample session (made on first use; your own sessions are not touched).")
+        with div("chip-row"):
+            button("Take the tour", tour.open_tour, kind="primary", icon="tour").mark("help-tour")
+            button("Open the sample session",
+                   lambda: ui.navigate.to(f"/session/{sample_service.open_or_create()}"),
+                   icon="science").mark("help-sample")
+
+    def _licence():
+        path = system.legal_file("LICENSE.txt")
+        with new_dialog() as dlg, ui.card().classes("dlg wide"):
+            div("dlg-title", text="Licence")
+            div("licence-text", text=path.read_text(encoding="utf-8") if path else "LICENSE.txt is missing.")
+            with div("dlg-actions"):
+                button("Close", dlg.close, kind="primary")
+        dlg.open()
+
+    notices = system.legal_file("THIRD_PARTY_NOTICES.txt")
+    with div("card", "card-pad", "help-card"):
+        div("help-title", text="Licences")
+        with div("kv"):
+            span("NDT Inspector", "k")
+            with div():
+                span("Proprietary licence. ", "muted")
+                span("View", "link").on("click", _licence).mark("help-licence")
+            span("Open-source software", "k")
+            with div():
+                span("Notices of the open-source packages built into the app. ", "muted")
+                if notices and hasattr(os, "startfile"):
+                    span("Open", "link").on(
+                        "click", lambda: os.startfile(notices))  # noqa: S606  (opens Notepad)
+                else:
+                    span("THIRD_PARTY_NOTICES.txt is next to the program in the installed app.", "faint")

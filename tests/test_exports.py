@@ -36,11 +36,15 @@ def test_excel_below_min_export_has_review_status(tmp_path):
     assert "Review" in flat
     assert flat.count("Real") == 1
     assert flat.count("Not reviewed") == 21
-    assert any(isinstance(v, str) and v.startswith("Below Min, confirmed real") for v in flat)
-    # Summary percentages are no longer 0.0% for a non-zero count
+    assert any(isinstance(v, str) and v.startswith("Confirmed real (counted valid)") for v in flat)
+    # The summary stores figures as numbers (they sort, filter and add up)
     summary = wb["Summary"]
-    below_min_cell = summary.cell(row=8, column=11).value
-    assert below_min_cell.startswith("21\n14.0%")
+    head = [c.value for c in summary[12]]
+    row = {h: c for h, c in zip(head, summary[13], strict=True)}
+    assert row["< Threshold"].value == 21
+    assert abs(row["< Threshold %"].value - 0.14) < 1e-9 and row["< Threshold %"].number_format == "0.0%"
+    assert row["Confirmed real"].value == 1
+    assert summary.freeze_panes == "C13" and summary.auto_filter.ref.startswith("A12:")
 
 
 def test_pdf_title_with_markup_characters(tmp_path):

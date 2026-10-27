@@ -21,7 +21,12 @@ scans of riser pipe joints (Main Tube, Choke/Kill and Booster lines). Built on
 4. **Store** everything in SQLite at `%LOCALAPPDATA%\NDTInspector\data.db`
    (presets in `presets.json` next to it).
 5. **Export** Excel (summary + per-file sheets, optional cell lists with review
-   status) and PDF reports.
+   status) and a PDF inspection record (summary with sign-off block, then a
+   page per file with its cell map, thin areas and reviewed cells).
+
+On first start a welcome page offers a sample session (bundled sample grids
+with a threshold and a matching A-scan) and a one-minute guided tour; both
+are also in Settings → Help & about.
 
 ## Installing
 
@@ -214,7 +219,7 @@ come from one stylesheet, `assets/app.css`.
 | `views/lifecycle.py` | Start/stop, single instance, access key |
 | `release.py` | Installer + zip + signed `latest.json` for a release |
 | `version.py` | The app version (single source) |
-| `tools/` | Signing key and third-party notices generators |
+| `tools/` | Signing key, third-party notices and app icon (`make_icon.py`) generators |
 | `CHANGELOG.md` | What changed in each version |
 
 ## Things to verify with real data

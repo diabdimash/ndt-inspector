@@ -110,8 +110,8 @@ def test_empty_install_creates_first_session():
     async def scenario():
         async with user_simulation(root=app.create_page) as user:
             await user.open("/")
-            await user.should_see("No sessions yet")
-            user.find(kind=ui.button, content="New session").click()
+            await user.should_see("Check UT thickness data before it leaves the site")
+            user.find(marker="welcome-new").click()
             await user.should_see("Name")
             await _set(user, "new-session-name", "Line 7 inspection")
             user.find(kind=ui.button, content="Create").click()
@@ -119,6 +119,28 @@ def test_empty_install_creates_first_session():
             await user.should_see("Line 7 inspection")
     _run(scenario)
     assert [r.name for r in session_service.list_sessions()] == ["Line 7 inspection"]
+
+
+def test_welcome_opens_the_sample_session_and_help_starts_the_tour():
+    import app
+    from services import sample
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            user.find(marker="welcome-sample").click()
+            await user.should_see("Joint12_BR.csv")
+            await user.should_see("Joint12_MT.csv")
+            sid = sample.find()
+            assert sid and sample.open_or_create() == sid      # made once, then reused
+            await user.open("/settings?tab=about")
+            await user.should_see("Getting started")
+            user.find(marker="help-tour").click()
+            await user.should_see("Joint12_CK.csv")             # the sample session, tour starting
+    _run(scenario)
+    loaded = session_service.load(sample.find())
+    br = next(f for f in loaded.files if f.filename == "Joint12_BR.csv")
+    assert br.minimum_mm == 12.65 and br.ascan_path and br.stats.below_minimum == 22
 
 
 def test_sessions_table_search_rename_and_delete():

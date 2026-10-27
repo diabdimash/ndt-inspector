@@ -15,6 +15,9 @@ from core.cleanliness import status_for
 log = logging.getLogger(__name__)
 
 STYLESHEET = Path(__file__).resolve().parent / "assets" / "app.css"
+ICON = STYLESHEET.with_name("icon.ico")                 # made by tools/make_icon.py
+ICON_PNG = STYLESHEET.with_name("icon.png")
+ICON_SMALL_SVG = STYLESHEET.with_name("icon-small.svg")
 STATUS_LABELS = {"good": "Good", "warning": "Warning", "fail": "Fail"}
 
 
