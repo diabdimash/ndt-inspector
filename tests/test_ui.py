@@ -288,16 +288,20 @@ def test_file_panel_tabs_and_settings():
             await user.should_see("Thin areas", retries=50)          # Map tab, once loaded
             await user.should_see("Review 22 cells")
             await user.should_see("Thinnest reading")
-            await user.should_see("What the cells are")             # composition in the header
-            await user.should_see("Move over the map to read a cell")
-            user.find(marker="cscan").trigger("click", {"r": 0, "a": 2})
+            await user.should_see("What the cells are")             # composition above the tabs
+            await user.should_see("click a value to change it")     # the sidebar's settings group
+            await user.should_see("Hover to read a cell")
+            user.find(marker="cscan").trigger("mousemove", {"r": 0, "a": 2})
             await user.should_see("Position 0.0 mm")
-            await user.should_see("Profile at this angle")
+            user.find(marker="cscan").trigger("click", {"r": 0, "a": 2})
+            await user.should_see("Selected cell")                  # the selection card
+            user.find(marker="map").trigger("keydown", {"r": 1, "a": 2})   # an arrow key moves it
+            await user.should_see("row 2")
             await _click(user, "area-0")                            # outline the thinnest area
+            await user.should_see("Selected cell")                  # the selection stays
             await _click(user, "zoom-in")
             await _click(user, "zoom-out")
-            user.find(marker="cscan").trigger("click", {"r": 0, "a": 2})
-            user.find(kind=ui.button, content="Profile at this angle").click()
+            await _click(user, "sel-profile")
             await user.should_see("Angle 12.0°")                   # that angle on the Profile tab
             await _click(user, "angle-next")
             await _click(user, "profile-all")
@@ -313,6 +317,32 @@ def test_file_panel_tabs_and_settings():
             await user.should_see(f"Review {expected} cell")
     _run(scenario)
     assert _files(sid)["Joint12_BR.csv"].minimum_mm == 12.645
+
+
+def test_map_block_reviews_only_its_cells(tmp_path):
+    import app
+    from services import inspect
+    sid, _ = _seed(tmp_path, ascan=True)
+    fa = _files(sid)["Joint12_BR.csv"]
+    area = inspect.thin_areas(fa)[0]
+    in_block = inspect.block(fa, area.first_row, area.first_col, area.last_row, area.last_col).below
+    assert 0 < in_block < 22
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_BR.csv")
+            user.find(marker="open-Joint12_BR.csv").click()
+            await user.should_see("Thin areas", retries=50)
+            user.find(marker="cscan").trigger("mouseup", {"r0": area.last_row, "a0": area.last_col,
+                                                          "r1": area.first_row, "a1": area.first_col})
+            await user.should_see("Block selected")
+            await _click(user, "review-block")
+            await user.should_see(f"Block from the map · {in_block} cell", retries=50)
+            await user.should_see(f"{in_block} left")
+            await _click(user, "review-all")
+            await user.should_see("22 left", retries=50)
+    _run(scenario)
 
 
 # ── Review queue ─────────────────────────────────────────────────────────────

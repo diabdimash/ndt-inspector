@@ -193,6 +193,62 @@ def cell_at(fa: FileAnalysis, x: int, y: int, rows_per_px: int, first_row: int =
     }
 
 
+@dataclass
+class Block:
+    """A rectangle of cells picked on the map (rows and columns inclusive)."""
+    first_row: int
+    first_col: int
+    last_row: int
+    last_col: int
+    from_pos: str
+    to_pos: str
+    from_angle: str
+    to_angle: str
+    cells: int
+    below: int                 # open cells below the threshold
+    real: int                  # below the threshold, confirmed real
+    thinnest: float | None     # thinnest valid reading
+    thinnest_cell: tuple[int, int] | None
+
+    @property
+    def bounds(self) -> tuple[int, int, int, int]:
+        return self.first_row, self.first_col, self.last_row, self.last_col
+
+
+def block(fa: FileAnalysis, r0: int, c0: int, r1: int, c1: int) -> Block | None:
+    """What is in the block between two corner cells (any two corners)."""
+    if not file_service.ensure_grid(fa) or fa.grid_file is None:
+        return None
+    gf = fa.grid_file
+    grid = gf.grid_data
+    n_cols = max((len(r) for r in grid), default=0)
+    if not grid or not n_cols:
+        return None
+    r0, r1 = sorted((min(max(r0, 0), len(grid) - 1), min(max(r1, 0), len(grid) - 1)))
+    c0, c1 = sorted((min(max(c0, 0), n_cols - 1), min(max(c1, 0), n_cols - 1)))
+    lim = _limits(fa)
+    below = real = 0
+    thinnest: float | None = None
+    where: tuple[int, int] | None = None
+    for r in range(r0, r1 + 1):
+        row = grid[r]
+        for c in range(c0, min(c1 + 1, len(row))):
+            v = _reading(row[c])
+            kind = _classify(v, r, c, lim)
+            if kind == LOW:
+                below += 1
+            elif kind == REAL:
+                real += 1
+            if kind in (LOW, REAL, SCALE0) and v is not None and (thinnest is None or v < thinnest):
+                thinnest, where = v, (r, c)
+
+    def label(labels: list[str], i: int) -> str:
+        return labels[i] if i < len(labels) else str(i)
+    return Block(r0, c0, r1, c1, label(gf.row_labels, r0), label(gf.row_labels, r1),
+                 label(gf.col_labels, c0), label(gf.col_labels, c1),
+                 (r1 - r0 + 1) * (c1 - c0 + 1), below, real, thinnest, where)
+
+
 # ── Wall along the joint, and spread of readings ─────────────────────────────
 
 @dataclass

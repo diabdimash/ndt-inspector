@@ -183,6 +183,20 @@ def test_thin_areas_group_touching_cells():
     assert inspect.thin_areas(fa) == []
 
 
+def test_block_counts_cells_below_the_threshold():
+    from services import inspect
+    sid = session_service.create("s", "MR-6")
+    fa = _br(sid)
+    whole = inspect.block(fa, 99, 99, 0, 0)               # any two corners, clamped to the grid
+    rows, cols = len(fa.grid_file.grid_data), max(len(r) for r in fa.grid_file.grid_data)
+    assert whole.bounds == (0, 0, rows - 1, cols - 1) and whole.cells == rows * cols
+    assert whole.below == 22 and whole.real == 0
+    worst = inspect.thin_areas(fa)[0]
+    assert whole.thinnest == worst.min_value and whole.thinnest_cell == (worst.min_row, worst.min_col)
+    one = inspect.block(fa, worst.min_row, worst.min_col, worst.min_row, worst.min_col)
+    assert one.cells == 1 and one.below == 1 and one.from_pos == one.to_pos
+
+
 def test_thin_areas_wrap_round_the_joint():
     from services import inspect
     sid = session_service.create("s", "MR-6")

@@ -29,6 +29,8 @@ class PageState:
         self.busy: bool = False   # a change to files is running
         self.review_file_id: int | None = None
         self.review_cell: tuple[int, int] | None = None   # open the review at this cell
+        # Review only the cells of this block: first row, first column, last row, last column
+        self.review_block: tuple[int, int, int, int] | None = None
         self.settings_tab: str = "models"
         self.uploads: list = []   # UploadPreviews waiting for confirmation
         # Page-level element that hosts dialogs, outside every refreshable
@@ -59,6 +61,8 @@ class PageState:
                 query.append(f"file={self.review_file_id}")
             if self.review_cell:
                 query.append(f"cell={self.review_cell[0]}-{self.review_cell[1]}")
+            if self.review_block:
+                query.append("block=" + "-".join(str(v) for v in self.review_block))
             return base + "/review" + ("?" + "&".join(query) if query else "")
         return base
 
@@ -96,6 +100,7 @@ class PageState:
         self.manufacturer = loaded.manufacturer or self.manufacturer
         self.files = loaded.files
         self.review_file_id = None
+        self.review_block = None
         self.uploads = []
         return True
 
@@ -104,6 +109,7 @@ class PageState:
         self.session_name = ""
         self.files = []
         self.review_file_id = None
+        self.review_block = None
         self.uploads = []
 
     def file_by_id(self, file_id: int | None) -> FileAnalysis | None:

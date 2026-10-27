@@ -99,6 +99,9 @@ def build(state: PageState) -> None:
         cell = (args.query_parameters.get("cell") or "").split("-")
         state.review_cell = (int(cell[0]), int(cell[1])) if len(cell) == 2 and all(
             p.isdigit() for p in cell) else None
+        block = (args.query_parameters.get("block") or "").split("-")
+        state.review_block = (int(block[0]), int(block[1]), int(block[2]), int(block[3])) \
+            if len(block) == 4 and all(p.isdigit() for p in block) else None
         review.review_view(state)
 
     def _upload_page(sid: str):

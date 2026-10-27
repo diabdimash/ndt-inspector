@@ -1,11 +1,13 @@
 """File inspector: a wide panel from the right about one grid.
 
-The header lists the file's fields (pipe type, nominal, threshold, A-scan
-file …) next to a summary of its scores and what its cells are. Three tabs
-below: Map shows every cell of the joint unrolled flat (rows along the
-joint, columns around it) with the thin areas listed above it; Profile
-follows the wall along the joint, for all angles or one at a time; Cells
-lists every problem cell with its review.
+A sidebar on the left holds the file's record: its settings (pipe type,
+nominal, threshold, A-scan file — the editable values sit in field boxes)
+and its read-only facts. On the right, the results and what the cells are,
+then three tabs: Map shows every cell of the joint unrolled flat (rows along
+the joint, columns around it) with the thin areas listed above it, and cells
+or blocks of cells can be selected on it; Profile follows the wall along the
+joint, for all angles or one at a time; Cells lists every problem cell with
+its review.
 """
 
 import asyncio
@@ -120,7 +122,8 @@ class FilePanel:
         self.angle: int | None = None          # profile of one angle (column), or all
         self.reviews: dict = {}
         self.hover: dict | None = None
-        self.pinned: dict | None = None
+        self.sel: dict | None = None          # the cell selected on the map
+        self.block: inspect_service.Block | None = None   # or a block of cells
         self.cell_filter = "below"
         self.page = {"p": 0}
         self.working = False
@@ -135,9 +138,14 @@ class FilePanel:
             dlg.props("position=right full-height")
             dlg.on_value_change(self._closed)   # the X button, Esc and a backdrop click alike
             with ui.card().classes("panel wide").props(f'aria-label="{html.escape(self.fa.filename)}"'):
-                self.head()
-                self.tabs()
-                self.body()
+                self.topbar()
+                with div("rec-layout"):
+                    with div("rec-side"):
+                        self.side()
+                    with div("rec-main"):
+                        self.results()
+                        self.tabs()
+                        self.body()
         dlg.open()
         background_tasks.create(self.load(), name="file-panel")
 
@@ -165,6 +173,10 @@ class FilePanel:
             if self.prof_all:
                 self.yr = charts.y_range(self.prof_all, self.fa.nominal_mm, self.fa.minimum_mm)
             self.area = 0 if self.areas else None
+            if self.sel:     # a re-score can change what the selected cells are
+                self.sel = inspect_service.cell_at(self.fa, self.sel["row_idx"], self.sel["col_idx"], 1)
+            if self.block:
+                self.block = inspect_service.block(self.fa, *self.block.bounds)
             self.failed = None
         except Exception as ex:
             log.exception("Opening %s failed", self.fa.filename)
@@ -174,78 +186,88 @@ class FilePanel:
 
     def _redraw(self) -> None:
         if self.dlg is not None and not self.dlg.is_deleted:
-            self.head.refresh()
+            self.topbar.refresh()
+            self.side.refresh()
+            self.results.refresh()
             self.tabs.refresh()
             self.body.refresh()
 
     def _review(self, cell: tuple[int, int] | None = None) -> None:
         self.state.review_file_id = self.fa.file_id
         self.state.review_cell = cell
+        if self.block is None:
+            self.state.review_block = None
         if self.dlg:
             self.dlg.close()
         self.state.go("review")
 
-    # ── Header: fields and summary ──────────────────────────────────
+    # ── Header: the close bar, the record sidebar and the results ───
     @ui.refreshable_method
-    def head(self) -> None:
+    def topbar(self) -> None:
         fa, s = self.fa, self.fa.stats
         with div("panel-bar"):
             button(icon="close", kind="icon ghost", on_click=lambda: self.dlg.close() if self.dlg else None,
                    tooltip="Close")
+            with div("crumb"):
+                if self.state.session_name:
+                    span(self.state.session_name, "muted")
+                    span("/", "faint")
+                span(fa.filename, "text-weight-medium")
             div("spacer")
             if s and s.below_minimum and fa.minimum_mm > 0:
                 button(f"Review {s.below_minimum} cell{'s' if s.below_minimum != 1 else ''}",
                        lambda: self._review(), kind="primary", icon="monitor_heart")
-        status = s.status if s else "fail"
-        with div("rec-head"):
-            with div("panel-title"):
-                with div("panel-ic", status):
-                    ui.icon("description")
-                ui.html(f"<h2>{html.escape(fa.filename)}</h2>")
-                status_chip(status)
-                if self.working:
-                    with div("inline-loading"):
-                        div("spinner")
-                        span("Re-scoring…")
-            with div("rec-grid"):
-                self._fields()
-                self._summary()
 
-    def _field_row(self, icon: str, label: str):
-        row = div("rec-field")
+    @ui.refreshable_method
+    def side(self) -> None:
+        fa, s = self.fa, self.fa.stats
+        status = s.status if s else "fail"
+        with div("side-title"):
+            with div("panel-ic", status):
+                ui.icon("description")
+            ui.html(f"<h2>{html.escape(fa.filename)}</h2>")
+        with div("side-status"):
+            status_chip(status)
+            if self.working:
+                with div("inline-loading"):
+                    div("spinner")
+                    span("Re-scoring…")
+        with div("side-group"):
+            span("Settings")
+            span("click a value to change it", "faint")
+        self._settings()
+        div("side-group", text="File")
+        self._facts()
+
+    def _side_row(self, label: str, *classes: str):
+        row = div("side-field", *classes)
         with row:
-            with div("rec-key"):
-                ui.icon(icon)
-                span(label)
+            span(label, "side-key")
         return row
 
-    def _fields(self) -> None:
+    def _settings(self) -> None:
         fa, state = self.fa, self.state
-        with div("rec-fields"):
-            with self._field_row("category", "Pipe type"), div("rec-val"):
-                pt = field(ui.select(preset_service.get_pipe_types(), value=fa.pipe_type), "inline", "w-md")
-                jts = preset_service.get_joint_types(fa.pipe_type)
-                jt = field(ui.select(jts, value=fa.joint_type if fa.joint_type in jts else jts[0]),
-                           "inline", "w-sm")
-                jt.set_visibility(len(jts) > 1)
-            with self._field_row("straighten", "Nominal wall"), div("rec-val"):
-                nom = field(ui.number(value=round(fa.nominal_in, 4), step=0.001, min=0, format="%.3f"),
-                            "inline", "w-sm").props("suffix=in").mark("panel-nom")
-                span(f"{fa.nominal_mm:.2f} mm", "faint")
-            with self._field_row("vertical_align_bottom", "Threshold"), div("rec-val"):
-                mn = field(ui.number(value=fa.minimum_mm if fa.minimum_mm > 0 else None,
-                                     placeholder="Not set", step=0.1, min=0), "inline", "w-sm").props(
-                    "suffix=mm").mark("panel-min")
-            with self._field_row("graphic_eq", "A-scan file"), div("rec-val"):
-                _ascan_button(fa)
-            with self._field_row("grid_on", "Grid"), div("rec-val"):
-                total = f" · {fa.stats.total_cells:,} cells" if fa.stats else ""
-                span(f"{fa.size_str} positions × angles{total}")
-            with self._field_row("precision_manufacturing", "Model"), div("rec-val"):
-                span(fa.manufacturer or "—")
-            if fa.file_sha256:
-                with self._field_row("fingerprint", "SHA-256"), div("rec-val"):
-                    span(f"{fa.file_sha256[:16]}…", "mono").tooltip(fa.file_sha256)
+        with self._side_row("Pipe type"):
+            pt = field(ui.select(preset_service.get_pipe_types(), value=fa.pipe_type), "boxed", "w-full")
+            pt.props('aria-label="Pipe type"').mark("panel-pipe")
+        jts = preset_service.get_joint_types(fa.pipe_type)
+        with self._side_row("Joint") as jt_row:
+            jt = field(ui.select(jts, value=fa.joint_type if fa.joint_type in jts else jts[0]), "boxed", "w-full")
+            jt.props('aria-label="Joint type"')
+        jt_row.set_visibility(len(jts) > 1)
+        with self._side_row("Nominal wall"):
+            nom = field(ui.number(value=round(fa.nominal_in, 4), step=0.001, min=0, format="%.3f"),
+                        "boxed", "w-full").props(f'suffix="in · {fa.nominal_mm:.2f} mm" aria-label="Nominal wall"')
+            nom.mark("panel-nom")
+            _pencil(nom)
+        with self._side_row("Threshold"):
+            mn = field(ui.number(value=fa.minimum_mm if fa.minimum_mm > 0 else None,
+                                 placeholder="Set threshold", step=0.1, min=0),
+                       "boxed", "w-full", "" if fa.minimum_mm > 0 else "unset").props(
+                'suffix=mm aria-label="Threshold"').mark("panel-min")
+            _pencil(mn)
+        with self._side_row("A-scan file"):
+            _ascan_button(fa)
         self.inputs.update(pt=pt, jt=jt, nom=nom, min=mn)
 
         def _preset_nominal():
@@ -256,7 +278,7 @@ class FilePanel:
             options = preset_service.get_joint_types(e.value)
             jt.options = options
             jt.value = options[0]
-            jt.set_visibility(len(options) > 1)
+            jt_row.set_visibility(len(options) > 1)
             nom.value = _preset_nominal()
             await self.recalc()
         pt.on_value_change(_pt)
@@ -271,30 +293,50 @@ class FilePanel:
             inp.on("blur", lambda _: self.recalc())
             inp.on("keydown.enter", lambda _: self.recalc())
 
-    def _summary(self) -> None:
-        s = self.fa.stats
-        with div("rec-summary"):
+    def _facts(self) -> None:
+        fa, s = self.fa, self.fa.stats
+        with self._side_row("Model"):
+            span(fa.manufacturer or "—", "side-ro")
+        with self._side_row("Grid"):
+            span(f"{fa.size_str}", "side-ro").tooltip("positions along the joint × angles around it")
+        if s:
+            with self._side_row("Cells"):
+                span(f"{s.total_cells:,}", "side-ro", "num")
+        if fa.file_sha256:
+            with self._side_row("SHA-256"):
+                span(f"{fa.file_sha256[:12]}…", "side-ro", "mono").tooltip(fa.file_sha256)
+
+    @ui.refreshable_method
+    def results(self) -> None:
+        s, fa = self.fa.stats, self.fa
+        with div("rec-results"):
             if not s:
                 loading("Scoring…")
                 return
-            with div("sum-top"):
-                div("sum-num", f"c-{s.status}", text=f"{s.quality_pct:.1f}%")
-                with div():
-                    div("sum-label", text="Quality")
-                    div("faint", text="valid cells ÷ all cells")
             thinnest = min((v for v in (self.prof_all.mins if self.prof_all else []) if v is not None),
                            default=None)
-            for label, value, cls in [
-                ("Valid cells", f"{s.valid_cells:,} of {s.total_cells:,}", ""),
-                ("Below threshold", f"{s.below_minimum:,} open · {s.below_min_real:,} real",
-                 "c-fail" if s.below_minimum else ""),
-                ("Thinnest reading", f"{thinnest:.2f} mm" + (f" · {thinnest / self.fa.nominal_mm * 100:.0f}%"
-                                                              if self.fa.nominal_mm > 0 else "")
-                 if thinnest is not None else "—", ""),
-            ]:
-                with div("sum-row"):
-                    span(label, "muted")
-                    span(value, "num", cls)
+            with div("stat-cards"):
+                with div("stat-card"):
+                    span("Quality", "stat-label")
+                    div("stat-num", f"c-{s.status}", text=f"{s.quality_pct:.1f}%")
+                    span("valid cells ÷ all cells", "faint")
+                with div("stat-card"):
+                    span("Below threshold", "stat-label")
+                    if fa.minimum_mm > 0:
+                        div("stat-num", "c-fail" if s.below_minimum else "", text=f"{s.below_minimum:,}")
+                        span(f"open · {s.below_min_real:,} confirmed real", "faint")
+                    else:
+                        div("stat-num", "faint", text="—")
+                        span("set a threshold", "faint")
+                with div("stat-card"):
+                    span("Thinnest reading", "stat-label")
+                    div("stat-num", text=f"{thinnest:.2f} mm" if thinnest is not None else "—")
+                    span(f"{thinnest / fa.nominal_mm * 100:.1f}% of nominal"
+                         if thinnest is not None and fa.nominal_mm > 0 else "", "faint")
+                with div("stat-card"):
+                    span("Valid cells", "stat-label")
+                    div("stat-num", text=f"{s.valid_cells:,}")
+                    span(f"of {s.total_cells:,}", "faint")
             self._composition()
 
     def _composition(self) -> None:
@@ -428,6 +470,7 @@ class FilePanel:
                         span(label)
             self._map_view()
             self.readout()
+            self.selection()
 
     def _areas_table(self) -> None:
         nom = self.fa.nominal_mm
@@ -470,32 +513,45 @@ class FilePanel:
         ny = _every(cs.cols, px, 18)
         x_labels = "".join(f'<span style="--i:{i}">{html.escape(rows[i])}</span>' for i in range(0, cs.rows, nx))
         y_labels = "".join(f'<span style="--j:{j}">{html.escape(cols[j])}°</span>' for j in range(0, cs.cols, ny))
-        with div("map-scroll").props(f'id="map-{uid}"').style(f"--cell:{px}px;--w:{cs.rows};--h:{cs.cols}"):
-            with div("map-canvas"):
-                div("map-corner", text="mm / °")
-                ui.html(x_labels).classes("map-xruler")
-                ui.html(y_labels).classes("map-yruler")
-                with div("map-body"):
-                    img = ui.element("img").classes("map-img").props(
-                        f'src="{_png_url(cs.png)}" alt="Map of every cell" draggable=false')
-                    move = (f'(e) => {{const c = {px}, r = Math.floor(e.offsetX / c), a = Math.floor(e.offsetY / c);'
-                            f'const h = document.getElementById("mh-{uid}");'
-                            f'if (h) {{h.style.display = "block"; h.style.transform = '
-                            f'"translate(" + r * c + "px," + a * c + "px)";}} emit({{r: r, a: a}});}}')
-                    img.on("mousemove", self._hover, js_handler=move, throttle=0.04)
-                    img.on("click", self._pin, js_handler=(
-                        f"(e) => emit({{r: Math.floor(e.offsetX / {px}), a: Math.floor(e.offsetY / {px})}})"))
-                    img.on("mouseleave", self._leave, js_handler=(
-                        f'() => {{const h = document.getElementById("mh-{uid}"); if (h) h.style.display = "none";'
-                        f' emit();}}')).mark("cscan")
-                    if px >= 7:
-                        div("map-grid")
-                    if self.area is not None and self.area < len(self.areas):
-                        a = self.areas[self.area]
-                        ui.element("div").classes("map-area").style(
-                            f"--x:{a.first_row};--y:{a.first_col};--aw:{a.last_row - a.first_row + 1};"
-                            f"--ah:{a.last_col - a.first_col + 1}")
-                    ui.element("div").classes("map-hover").props(f'id="mh-{uid}"')
+        sel = self.sel
+        scroll = div("map-scroll").props(f'id="map-{uid}" tabindex="0" aria-label="Map of every cell; '
+                                         f'arrow keys move the selected cell, Enter reviews it"')
+        scroll.style(f"--cell:{px}px;--w:{cs.rows};--h:{cs.cols}").mark("map")
+        if sel:
+            scroll.props(f'data-r="{sel["row_idx"]}" data-a="{sel["col_idx"]}"')
+        scroll.on("keydown", self._key, js_handler=_KEY_JS.replace("__UID__", uid).replace("__PX__", str(px))
+                  .replace("__W__", str(cs.rows)).replace("__H__", str(cs.cols)), throttle=0.05)
+        with scroll, div("map-canvas"):
+            div("map-corner", text="mm / °")
+            ui.html(x_labels).classes("map-xruler")
+            ui.html(y_labels).classes("map-yruler")
+            with div("map-body"):
+                img = ui.element("img").classes("map-img").props(
+                    f'src="{_png_url(cs.png)}" alt="Map of every cell" draggable=false')
+                js = {k: v.replace("__UID__", uid).replace("__PX__", str(px)) for k, v in _MAP_JS.items()}
+                img.on("mousemove", self._hover, js_handler=js["move"], throttle=0.04)
+                img.on("mousedown", lambda: None, js_handler=js["down"])
+                img.on("mouseup", self._pick_block, js_handler=js["up"])
+                img.on("click", self._select, js_handler=js["click"])
+                img.on("mouseleave", self._leave, js_handler=js["leave"]).mark("cscan")
+                if px >= 7:
+                    div("map-grid")
+                if self.area is not None and self.area < len(self.areas):
+                    a = self.areas[self.area]
+                    ui.element("div").classes("map-area").style(
+                        f"--x:{a.first_row};--y:{a.first_col};--aw:{a.last_row - a.first_row + 1};"
+                        f"--ah:{a.last_col - a.first_col + 1}")
+                # The selected cell with its row and angle bands, and a picked block
+                shown = "" if sel else " off"
+                sx, sy = (sel["row_idx"], sel["col_idx"]) if sel else (0, 0)
+                for cls, pre in (("map-cross col", "mcx"), ("map-cross row", "mcy"), ("map-sel", "ms")):
+                    ui.element("div").classes(cls + shown).props(f'id="{pre}-{uid}"').style(f"--x:{sx};--y:{sy}")
+                b = self.block
+                bx, by, bw, bh = (b.first_row, b.first_col, b.last_row - b.first_row + 1,
+                                  b.last_col - b.first_col + 1) if b else (0, 0, 1, 1)
+                ui.element("div").classes("map-block" + ("" if b else " off")).props(f'id="mb-{uid}"').style(
+                    f"--x:{bx};--y:{by};--aw:{bw};--ah:{bh}")
+                ui.element("div").classes("map-hover").props(f'id="mh-{uid}"')
         # Scroll to the selected area (or keep the centre after a zoom)
         centre, self._centre = self._centre, None
         if centre:
@@ -525,20 +581,60 @@ class FilePanel:
         self.hover = self._cell(e)
         self.readout.refresh()
 
-    def _leave(self, _e=None) -> None:
+    def _leave(self, e=None) -> None:
+        if e is not None and isinstance(e.args, dict) and "r0" in e.args:   # a block drag left the map
+            self._pick_block(e)
         self.hover = None
         self.readout.refresh()
 
-    def _pin(self, e) -> None:
-        self.pinned = self._cell(e)
-        self.readout.refresh()
+    def _select(self, e) -> None:
+        """A click on the map (the browser has already drawn the outline)."""
+        if isinstance(e.args, dict) and e.args.get("shift"):
+            return
+        self.sel = self._cell(e)
+        self.block = None
+        self.selection.refresh()
+
+    async def _key(self, e) -> None:
+        if not isinstance(e.args, dict):
+            return
+        if e.args.get("enter"):
+            self._review_selected()
+            return
+        self._select(e)
+
+    def _pick_block(self, e) -> None:
+        if not isinstance(e.args, dict) or "r0" not in e.args:
+            return
+        a = e.args
+        self.block = inspect_service.block(self.fa, int(a["r0"]), int(a["a0"]), int(a["r1"]), int(a["a1"]))
+        self.sel = None
+        self.selection.refresh()
+
+    def _clear_selection(self) -> None:
+        self.sel, self.block = None, None
+        ui.run_javascript(_CLEAR_JS.replace("__UID__", self.uid))
+        self.selection.refresh()
+
+    def _review_selected(self) -> None:
+        c = self.sel
+        if c and c["kind"] in (inspect_service.LOW, inspect_service.REAL):
+            self._review((c["row_idx"], c["col_idx"]))
+
+    def _review_block(self) -> None:
+        b = self.block
+        if b is None:
+            return
+        self.state.review_block = b.bounds
+        self._review(b.thinnest_cell)
 
     @ui.refreshable_method
     def readout(self) -> None:
-        cell = self.hover or self.pinned
+        cell = self.hover
         with div("cscan-readout"):
             if not cell:
-                span("Move over the map to read a cell; click to keep it here", "muted")
+                span("Hover to read a cell · click to select it · arrow keys move · Shift + drag picks a block",
+                     "muted")
                 return
             span(f"Position {cell['position']} mm", "text-weight-medium")
             span(f"Angle {cell['angle']}°", "text-weight-medium")
@@ -546,12 +642,67 @@ class FilePanel:
                 pct = f" · {cell['pct_nominal']:.0f}% of nominal" if cell["pct_nominal"] else ""
                 span(f"{cell['value']:.2f} mm{pct}", "num")
             badge(cell["label"], _KIND_BADGE.get(cell["kind"], ""))
-            if self.pinned is cell:
+
+    @ui.refreshable_method
+    def selection(self) -> None:
+        if self.block is not None:
+            self._block_card(self.block)
+        elif self.sel is not None:
+            self._cell_card(self.sel)
+
+    def _cell_card(self, cell: dict) -> None:
+        with div("sel-card", "fade-in").mark("sel-card"):
+            with div("sel-head"):
+                span("Selected cell", "text-weight-medium")
+                badge(cell["label"], _KIND_BADGE.get(cell["kind"], ""))
                 div("spacer")
-                button("Profile at this angle", lambda c=cell: self._show_angle(c["col_idx"]), kind="ghost")
+                button(icon="close", kind="icon ghost", on_click=self._clear_selection, tooltip="Clear selection")
+            with div("sel-facts"):
+                rev = self.reviews.get((cell["row_idx"], cell["col_idx"]))
+                for label, value in [
+                        ("Position", f"{cell['position']} mm · row {cell['row_idx'] + 1}"),
+                        ("Angle", f"{cell['angle']}° · column {cell['col_idx'] + 1}"),
+                        ("Thickness", f"{cell['value']:.2f} mm" if cell["value"] is not None else "No reading"),
+                        ("Of nominal", f"{cell['pct_nominal']:.1f}%" if cell["pct_nominal"] else "—")]:
+                    with div("sel-fact"):
+                        span(label, "muted")
+                        span(value, "num", "text-weight-medium")
                 if cell["kind"] in (inspect_service.LOW, inspect_service.REAL):
-                    button("Review this cell", lambda c=cell: self._review((c["row_idx"], c["col_idx"])),
-                           kind="primary", icon="monitor_heart").mark("review-this-cell")
+                    with div("sel-fact"):
+                        span("Review", "muted")
+                        if rev:
+                            decision_badge(rev["is_real"])
+                        else:
+                            span("Not reviewed", "faint")
+            with div("sel-actions"):
+                if cell["kind"] in (inspect_service.LOW, inspect_service.REAL):
+                    button("Review A-scan", self._review_selected, kind="primary",
+                           icon="monitor_heart").mark("review-this-cell")
+                button(f"Profile at {cell['angle']}°", lambda c=cell: self._show_angle(c["col_idx"]),
+                       kind="ghost", icon="show_chart").mark("sel-profile")
+
+    def _block_card(self, b: inspect_service.Block) -> None:
+        with div("sel-card", "block", "fade-in").mark("block-card"):
+            with div("sel-head"):
+                span("Block selected", "text-weight-medium")
+                span(f"{b.last_row - b.first_row + 1} positions × {b.last_col - b.first_col + 1} angles", "muted")
+                div("spacer")
+                button(icon="close", kind="icon ghost", on_click=self._clear_selection, tooltip="Clear selection")
+            with div("sel-facts"):
+                for label, value, cls in [
+                        ("Along the joint", f"{b.from_pos} – {b.to_pos} mm", ""),
+                        ("Around", f"{b.from_angle} – {b.to_angle}°", ""),
+                        ("Thinnest", f"{b.thinnest:.2f} mm" if b.thinnest is not None else "—", ""),
+                        ("Below threshold", f"{b.below:,} open · {b.real:,} real", "c-fail" if b.below else "")]:
+                    with div("sel-fact"):
+                        span(label, "muted")
+                        span(value, "num", "text-weight-medium", cls)
+            with div("sel-actions"):
+                if b.below + b.real:
+                    button(f"Review these {b.below + b.real:,}", self._review_block, kind="primary",
+                           icon="monitor_heart").mark("review-block")
+                elif self.fa.minimum_mm > 0:
+                    span("No cells below the threshold in this block", "muted")
 
     def _show_angle(self, col: int) -> None:
         self.angle = col
@@ -778,8 +929,9 @@ class FilePanel:
 
 def _ascan_button(fa: FileAnalysis) -> None:
     """The A-scan file as a compact button; its menu sets, tests and exports it."""
-    name = fa.ascan_path.replace("\\", "/").rsplit("/", 1)[-1] if fa.ascan_path else "Not set"
-    with button(name, kind="ghost", icon="graphic_eq").classes("ascan-btn").mark("ascan-menu"), \
+    name = fa.ascan_path.replace("\\", "/").rsplit("/", 1)[-1] if fa.ascan_path else "Link A-scan file"
+    with button(name, kind="ghost", icon="graphic_eq" if fa.ascan_path else "add_link").classes(
+            "ascan-btn" if fa.ascan_path else "ascan-btn unset").mark("ascan-menu"), \
             ui.menu().props("anchor='bottom left' self='top left'"), div("menu-form", "wide"):
         span("A-scan TXT file for this grid", "muted")
         path = field(ui.input(value=fa.ascan_path, placeholder="Path to the A-scan TXT file"),
@@ -844,3 +996,97 @@ def _ascan_button(fa: FileAnalysis) -> None:
             div("spinner")
             span("Reading the A-scan file… large files take a moment the first time")
         status.set_visibility(False)
+
+
+def _pencil(inp) -> None:
+    """A pencil at the end of an editable number, so it reads as editable."""
+    with inp.add_slot("append"):
+        ui.icon("edit").classes("fld-pen")
+
+
+# Map selection, drawn in the browser at once (the server then fills the
+# details card). __UID__ / __PX__ / __W__ / __H__ are filled in per map.
+_PLACE_JS = """
+const P = (r, a) => {
+  const m = document.getElementById("map-__UID__");
+  for (const id of ["ms-", "mcx-", "mcy-"]) {
+    const el = document.getElementById(id + "__UID__");
+    if (el) { el.style.setProperty("--x", r); el.style.setProperty("--y", a); el.classList.remove("off"); }
+  }
+  document.getElementById("mb-__UID__")?.classList.add("off");
+  if (m) { m.dataset.r = r; m.dataset.a = a; }
+};"""
+_MAP_JS = {
+    "move": """(e) => {
+  const c = __PX__, r = Math.floor(e.offsetX / c), a = Math.floor(e.offsetY / c);
+  const h = document.getElementById("mh-__UID__");
+  if (h) { h.style.display = "block"; h.style.transform = "translate(" + r * c + "px," + a * c + "px)"; }
+  const b = document.getElementById("mb-__UID__");
+  if (b && b.dataset.drag === "1") {
+    const r0 = +b.dataset.r0, a0 = +b.dataset.a0;
+    b.dataset.r1 = r; b.dataset.a1 = a;
+    b.style.setProperty("--x", Math.min(r0, r)); b.style.setProperty("--y", Math.min(a0, a));
+    b.style.setProperty("--aw", Math.abs(r - r0) + 1); b.style.setProperty("--ah", Math.abs(a - a0) + 1);
+  }
+  emit({r: r, a: a});
+}""",
+    "down": """(e) => {
+  if (!e.shiftKey) return;
+  e.preventDefault();
+  const c = __PX__, r = Math.floor(e.offsetX / c), a = Math.floor(e.offsetY / c);
+  const b = document.getElementById("mb-__UID__");
+  if (!b) return;
+  Object.assign(b.dataset, {drag: "1", r0: r, a0: a, r1: r, a1: a});
+  b.style.setProperty("--x", r); b.style.setProperty("--y", a);
+  b.style.setProperty("--aw", 1); b.style.setProperty("--ah", 1);
+  b.classList.remove("off");
+  for (const id of ["ms-", "mcx-", "mcy-"]) document.getElementById(id + "__UID__")?.classList.add("off");
+}""",
+    "up": """(e) => {
+  const b = document.getElementById("mb-__UID__");
+  if (!b || b.dataset.drag !== "1") return;
+  b.dataset.drag = "";
+  const c = __PX__;
+  emit({r0: +b.dataset.r0, a0: +b.dataset.a0, r1: Math.floor(e.offsetX / c), a1: Math.floor(e.offsetY / c)});
+}""",
+    "click": "(e) => {" + _PLACE_JS + """
+  if (e.shiftKey) return;
+  const c = __PX__, r = Math.floor(e.offsetX / c), a = Math.floor(e.offsetY / c);
+  P(r, a);
+  document.getElementById("map-__UID__")?.focus({preventScroll: true});
+  emit({r: r, a: a});
+}""",
+    "leave": """(e) => {
+  const h = document.getElementById("mh-__UID__");
+  if (h) h.style.display = "none";
+  const b = document.getElementById("mb-__UID__");
+  if (b && b.dataset.drag === "1") {
+    b.dataset.drag = "";
+    emit({r0: +b.dataset.r0, a0: +b.dataset.a0, r1: +b.dataset.r1, a1: +b.dataset.a1});
+    return;
+  }
+  emit();
+}""",
+}
+_KEY_JS = "(e) => {" + _PLACE_JS + """
+  const m = document.getElementById("map-__UID__");
+  if (!m || !m.dataset.r) return;
+  if (e.key === "Enter") { e.preventDefault(); emit({enter: true}); return; }
+  const d = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key];
+  if (!d) return;
+  e.preventDefault();
+  const W = __W__, H = __H__, c = __PX__;
+  const r = Math.min(W - 1, Math.max(0, +m.dataset.r + d[0])), a = (+m.dataset.a + d[1] + H) % H;
+  P(r, a);
+  const x = 52 + r * c, y = 22 + a * c;
+  if (x < m.scrollLeft + 52) m.scrollLeft = x - 52 - 4 * c;
+  else if (x + c > m.scrollLeft + m.clientWidth) m.scrollLeft = x + c - m.clientWidth + 4 * c;
+  if (y < m.scrollTop + 22) m.scrollTop = y - 22 - 4 * c;
+  else if (y + c > m.scrollTop + m.clientHeight) m.scrollTop = y + c - m.clientHeight + 4 * c;
+  emit({r: r, a: a});
+}"""
+_CLEAR_JS = """(() => {
+  for (const id of ["ms-", "mcx-", "mcy-", "mb-"]) document.getElementById(id + "__UID__")?.classList.add("off");
+  const m = document.getElementById("map-__UID__");
+  if (m) { m.dataset.r = ""; m.dataset.a = ""; }
+})()"""

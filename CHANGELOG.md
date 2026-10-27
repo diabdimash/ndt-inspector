@@ -22,15 +22,24 @@ A new look and a faster review. Data from 2.3 is used as it is.
 - Tick files to set their pipe type or threshold together, review, export or
   delete them (the old Preset / Bulk Min toolbar is gone).
 - One status badge style everywhere (Good / Warning / Fail, Real / Not real).
-- A file opens in the **file inspector**. Its header lists the file's
-  fields (pipe type, nominal, threshold, A-scan file, grid, model) next to a
-  summary card (quality, valid cells, cells below the threshold, thinnest
-  reading, and a bar of what the cells are). **Map** lists the thin areas
+- A file opens in the **file inspector**. A sidebar holds the file's record:
+  **Settings** (pipe type, nominal, threshold, A-scan file — each in a field
+  box with a pencil or an arrow, so it is clear they can be changed; an
+  unset threshold or A-scan file shows a dashed "Set threshold" / "Link
+  A-scan file") and **File** facts that cannot be changed (model, grid,
+  cells, SHA-256). Next to it: result cards (quality, cells below the
+  threshold, thinnest reading, valid cells) and a bar of what the cells are.
+  **Map** lists the thin areas
   (touching cells below the threshold, found automatically, thinnest first)
   and shows every cell of the joint unrolled flat: each square is one cell,
   zoom in or out and scroll along and around the joint; the selected area is
-  outlined; hover a cell to read it, click it to see its angle's profile or
-  to review it. **Profile** follows the wall along the joint, the thinnest
+  outlined; hover a cell to read it. Click a cell to **select** it: it stays
+  outlined with its row and angle highlighted, and a card shows its reading
+  and review with Review A-scan / Profile at this angle. Arrow keys move the
+  selection, Enter reviews it. **Shift + drag** picks a block of cells; its
+  card shows the block's thinnest reading and cells below the threshold, and
+  "Review these N" opens the review with only that block's cells (Show all
+  goes back to the whole file). **Profile** follows the wall along the joint, the thinnest
   around it or one angle at a time (the line moves smoothly between angles);
   hover shows position, angle and thickness. **Cells** lists every problem
   cell with its review, and the review log.

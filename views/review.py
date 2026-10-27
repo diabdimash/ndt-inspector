@@ -55,6 +55,7 @@ def review_view(state: PageState) -> None:
             def _switch(e):
                 state.review_file_id = e.value
                 state.review_cell = None
+                state.review_block = None
                 state.go("review")
             choice.on_value_change(_switch)
         else:
@@ -103,6 +104,10 @@ class ReviewScreen:
         fa = self.fa
         try:
             self.items = await asyncio.to_thread(review_service.queue, fa)
+            if self.state.review_block:   # a block picked on the inspector's map
+                r0, c0, r1, c1 = self.state.review_block
+                self.items = [it for it in self.items
+                              if r0 <= it.cell.row_idx <= r1 and c0 <= it.cell.col_idx <= c1]
             self.index, self.index_error = await asyncio.to_thread(review_service.load_index, fa.ascan_path)
         except Exception as ex:
             log.exception("Loading the review queue failed")
@@ -244,6 +249,12 @@ class ReviewScreen:
                     div("spacer")
                     span(f"{total - done} left", "muted")
                 bar(done / total * 100 if total else 0, "accent", "wide")
+                if self.state.review_block:
+                    with div("queue-block"):
+                        ui.icon("crop_free")
+                        span(f"Block from the map · {total} cell{'s' if total != 1 else ''}")
+                        div("spacer")
+                        span("Show all", "link").on("click", self._show_all).mark("review-all")
             # One HTML block for the whole list: thousands of cells stay fast
             rows = []
             for i, it in enumerate(self.items):
@@ -263,6 +274,11 @@ class ReviewScreen:
                                                  'if (r) emit(Number(r.dataset.i)); }').mark("queue-list")
         ui.run_javascript('setTimeout(() => document.querySelector(".q-row.current")'
                           '?.scrollIntoView({block: "nearest"}), 50)')
+
+    def _show_all(self) -> None:
+        self.state.review_block = None
+        self.state.review_cell = self.items[self.idx].key if self.items else None
+        self.state.go("review")
 
     async def _pick(self, e) -> None:
         if isinstance(e.args, int) and 0 <= e.args < len(self.items):
