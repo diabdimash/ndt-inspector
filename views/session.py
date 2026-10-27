@@ -88,7 +88,7 @@ def session_header(state: PageState, tab: str, extra=None) -> None:
     """Breadcrumb, actions and the Files / Review tabs; ``extra`` draws
     controls at the right end of the tab row."""
     with div("topbar"):
-        span("Sessions", "crumb").on("click", lambda: state.go("sessions"))
+        span("Sessions", "crumb").on("click", lambda: state.go("sessions")).mark("crumb-sessions")
         span("/", "crumb-sep")
         name = field(ui.input(value=state.session_name or f"Session {state.session_id[:8]}"),
                      "inline", "title-input", "w-lg").props('aria-label="Session name"')
@@ -380,18 +380,18 @@ def _pipe_choices() -> list[tuple[str, str, str]]:
 
 
 def _threshold_now(files: list) -> str:
-    """What the selected files have now: 'Now 12.65 mm', 'None set yet' or a mix."""
-    values = [f.minimum_mm for f in files]
-    if len(set(values)) == 1:
-        return f"Now {values[0]:g} mm" if values[0] > 0 else "None set yet"
-    with_value = sum(v > 0 for v in values)
-    return f"{with_value} of {len(values)} have one, with different values" \
-        if len(set(v for v in values if v > 0)) > 1 else f"{with_value} of {len(values)} have one"
+    """What the selected files have now: 'now 12.65 mm', 'none set yet' or a mix."""
+    values = sorted({f.minimum_mm for f in files})
+    if len(values) == 1:
+        return f"now {values[0]:g} mm" if values[0] > 0 else "none set yet"
+    shown = ", ".join(f"{v:g}" if v > 0 else "none" for v in values[:3])
+    return f"now {shown}" + (" …" if len(values) > 3 else "") + " mm"
 
 
 def _selection_bar(state: PageState, table, selbar) -> None:
     sel = state.sel_files
     if not sel:
+        state.selbar_threshold = False
         return
     n = len(sel)
     files_txt = f"{n} file{'s' if n != 1 else ''}"
@@ -399,6 +399,7 @@ def _selection_bar(state: PageState, table, selbar) -> None:
     def _clear():
         for f in state.files:
             f.selected = False
+        state.selbar_threshold = False
         table.refresh()
         selbar.refresh()
 
@@ -432,37 +433,45 @@ def _selection_bar(state: PageState, table, selbar) -> None:
             notify(f"Could not set the threshold: {ex}", "negative")
         state.redraw()
 
+    def _edit_threshold(on: bool):
+        state.selbar_threshold = on
+        selbar.refresh()
+
+    if state.selbar_threshold:
+        # The bar itself becomes the threshold editor: no floating menu
+        with div("selbar editing").props('role="toolbar" aria-label="Set the threshold"'):
+            span(f"{n} selected", "selbar-count")
+            span("Threshold", "text-weight-medium")
+            current = {f.minimum_mm for f in sel}
+            value = field(ui.number(value=next(iter(current)) if len(current) == 1 and sel[0].minimum_mm > 0
+                                    else None, min=0, step=0.01, suffix="mm", placeholder="e.g. 12.65"),
+                          "w-sm").props("autofocus").mark("bulk-threshold-value")
+
+            async def _apply():
+                if value.value is None:
+                    notify("Enter a threshold in mm", "warning")
+                    return
+                state.selbar_threshold = False
+                await _set_threshold(float(value.value))
+            value.on("keydown.enter", _apply)
+            value.on("keydown.esc", lambda: _edit_threshold(False))
+            button("Set", _apply, kind="primary").mark("bulk-threshold-set")
+            if any(f.minimum_mm > 0 for f in sel):
+                async def _remove():
+                    state.selbar_threshold = False
+                    await _set_threshold(None)
+                button("Remove", _remove, kind="ghost").mark("bulk-threshold-remove")
+            span(_threshold_now(sel), "muted selbar-hint")
+            button(icon="close", kind="icon ghost", on_click=lambda: _edit_threshold(False), tooltip="Cancel")
+        return
+
     with div("selbar").props('role="toolbar" aria-label="Selection actions"'):
         span(f"{n} selected", "selbar-count")
         with button("Pipe type", kind="ghost", icon="category").mark("bulk-pipe"), ui.menu():
             for pt, jt, label in _pipe_choices():
                 ui.menu_item(label, lambda pt=pt, jt=jt: _set_pipe(pt, jt)).mark(
                     marker("bulk-pipe", preset_service.PIPE_TYPE_CODES.get(pt, pt), jt))
-        with button("Threshold", kind="ghost", icon="straighten").mark("bulk-threshold"), \
-                ui.menu().props("anchor='top middle' self='bottom middle' :offset='[0, 8]'") as menu, \
-                div("menu-form"):
-            div("menu-title", text="Threshold for " + files_txt)
-            current = {f.minimum_mm for f in sel}
-            span(_threshold_now(sel), "muted")
-
-            async def _apply():
-                if value.value is None:
-                    notify("Enter a threshold in mm", "warning")
-                    return
-                menu.close()
-                await _set_threshold(float(value.value))
-            with div("menu-row"):
-                value = field(ui.number(value=next(iter(current)) if len(current) == 1 and sel[0].minimum_mm > 0
-                                        else None, min=0, step=0.01, suffix="mm", placeholder="e.g. 12.65"),
-                              "w-md", "num-right").props("autofocus").mark("bulk-threshold-value")
-                value.on("keydown.enter", _apply)
-                button("Set", _apply, kind="primary").mark("bulk-threshold-set")
-
-            if any(f.minimum_mm > 0 for f in sel):
-                async def _remove():
-                    menu.close()
-                    await _set_threshold(None)
-                span("Remove threshold", "link").on("click", _remove).mark("bulk-threshold-remove")
+        button("Threshold", lambda: _edit_threshold(True), kind="ghost", icon="straighten").mark("bulk-threshold")
         to_review = [f for f in sel if f.stats and f.stats.below_minimum]
         if to_review:
             cells = sum(f.stats.below_minimum for f in to_review if f.stats)

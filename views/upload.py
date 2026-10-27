@@ -25,13 +25,13 @@ def upload_view(state: PageState) -> None:
     transfer = {"active": False, "adding": False}
 
     with div("topbar"):
-        span("Sessions", "crumb").on("click", lambda: state.go("sessions"))
+        span("Sessions", "crumb").on("click", lambda: state.go("sessions")).mark("crumb-sessions")
         span("/", "crumb-sep")
         span(state.session_name or "Session", "crumb").on("click", lambda: state.go("session"))
         span("/", "crumb-sep")
         div("h1", text="Add files")
 
-    with div("page"):
+    with div("page", "wide"):
         with div("chip-row"):
             span("Model", "tb-label")
             chip(state.manufacturer)
@@ -95,46 +95,47 @@ def upload_view(state: PageState) -> None:
             need = [p for p in state.uploads if p.ok and not p.ready]
             bad = [p for p in state.uploads if not p.ok]
             busy = transfer["active"] or transfer["adding"] or bool(reading)
-            with div("chip-row"):
-                parts = [f"{len(ready)} ready"]
-                if need:
-                    parts.append(f"{len(need)} need{'s' if len(need) == 1 else ''} a pipe type")
-                if bad:
-                    parts.append(f"{len(bad)} will be skipped")
-                span(" · ".join(parts) if state.uploads else "No files yet", "muted")
-            with div("dlg-actions"):
-                def _cancel():
-                    state.uploads = []
-                    state.go("session")
-                button("Cancel", _cancel, kind="ghost")
-
-                async def _add():
-                    transfer["adding"] = True
-                    footer.refresh()
-                    added, failed = 0, 0
-                    sid, model, presets = state.session_id, state.manufacturer, state.presets
-                    for p in list(ready):
-                        try:
-                            fa = await asyncio.to_thread(file_service.add_preview, sid, p, model, presets)
-                        except Exception:
-                            log.exception("Adding %s failed", p.filename)
-                            failed += 1
-                            continue
-                        if state.session_id == sid:
-                            state.files.append(fa)
-                        state.uploads.remove(p)
-                        added += 1
-                    transfer["adding"] = False
-                    state.uploads = [p for p in state.uploads if p.ok and not p.ready]
-                    notify(f"Added {added} file{'s' if added != 1 else ''}"
-                           + (f", {failed} failed" if failed else ""), "positive" if not failed else "warning")
-                    if not state.uploads:
+            with div("upload-foot"):
+                with div("chip-row"):
+                    parts = [f"{len(ready)} ready"]
+                    if need:
+                        parts.append(f"{len(need)} need{'s' if len(need) == 1 else ''} a pipe type")
+                    if bad:
+                        parts.append(f"{len(bad)} will be skipped")
+                    span(" · ".join(parts) if state.uploads else "No files yet", "muted")
+                with div("dlg-actions"):
+                    def _cancel():
+                        state.uploads = []
                         state.go("session")
-                    else:
-                        rows.refresh()
-                label = "Please wait…" if busy else f"Add {len(ready)} file{'s' if len(ready) != 1 else ''}"
-                add = button(label, _add, kind="primary")
-                add.set_enabled(bool(ready) and not need and not busy)
+                    button("Cancel", _cancel, kind="ghost")
+
+                    async def _add():
+                        transfer["adding"] = True
+                        footer.refresh()
+                        added, failed = 0, 0
+                        sid, model, presets = state.session_id, state.manufacturer, state.presets
+                        for p in list(ready):
+                            try:
+                                fa = await asyncio.to_thread(file_service.add_preview, sid, p, model, presets)
+                            except Exception:
+                                log.exception("Adding %s failed", p.filename)
+                                failed += 1
+                                continue
+                            if state.session_id == sid:
+                                state.files.append(fa)
+                            state.uploads.remove(p)
+                            added += 1
+                        transfer["adding"] = False
+                        state.uploads = [p for p in state.uploads if p.ok and not p.ready]
+                        notify(f"Added {added} file{'s' if added != 1 else ''}"
+                               + (f", {failed} failed" if failed else ""), "positive" if not failed else "warning")
+                        if not state.uploads:
+                            state.go("session")
+                        else:
+                            rows.refresh()
+                    label = "Please wait…" if busy else f"Add {len(ready)} file{'s' if len(ready) != 1 else ''}"
+                    add = button(label, _add, kind="primary")
+                    add.set_enabled(bool(ready) and not need and not busy)
 
         rows()
         footer()

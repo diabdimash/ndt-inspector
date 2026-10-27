@@ -53,7 +53,7 @@ jobs:
       - name: Lint, types, tests, audit
         run: |
           python -m ruff check .
-          python -m mypy core export services models.py views app.py main.py release.py build_app.py ui_common.py
+          python -m mypy core export services models.py views app.py main.py release.py build_app.py ui_common.py window_host.py
           python -m pytest
           python -m pip_audit -r requirements.lock --disable-pip
 

@@ -15,7 +15,7 @@ from nicegui import app, ui
 
 from services import sessions as session_service
 from ui_common import ICON, STYLESHEET
-from version import __version__ as VERSION
+from version import __version__ as VERSION  # noqa: F401 - main.py prints it
 from views import lifecycle, shell
 from views.state import PageState
 
@@ -83,7 +83,8 @@ def run():
     start_url = lifecycle.install(port, auto_stop=auto_stop, require_key=require_key,
                                   open_browser=open_browser and not window, window=window)
     if window:
-        app.native.window_args.update(url=start_url, maximized=True, min_size=(640, 480))
+        # zoomable: Ctrl + mouse wheel zooms (window_host.py remembers it)
+        app.native.window_args.update(url=start_url, maximized=True, min_size=(640, 480), zoomable=True)
         app.native.settings["ALLOW_DOWNLOADS"] = True   # reports: Windows' Save dialog
         # Diagnostics / screenshots: NDT_WINDOW_DEBUG_PORT=<port> opens the
         # window to Chrome DevTools Protocol clients on this PC
@@ -92,7 +93,7 @@ def run():
 
     ui.run(
         root=create_page,   # serves every address; ui.sub_pages picks the screen
-        title=f"NDT Inspector v{VERSION}",
+        title="NDT Inspector",   # the version is in the sidebar
         host="127.0.0.1",   # only this PC can reach the app
         port=port,
         reload=False,

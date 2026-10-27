@@ -10,13 +10,15 @@ from services import sample as sample_service
 from services import system
 from ui_common import button, chip, confirm, div, field, marker, new_dialog, notify, span
 from version import __version__ as VERSION
-from views import tour
+from views import lifecycle, tour
 from views.sessions import th
 from views.state import PageState
 from views.updates import check_now
 
-_SECTIONS = [("models", "Models & pipe types"), ("updates", "Updates"), ("data", "Data"),
-             ("about", "Help & about")]
+_SECTIONS = [("models", "Models & pipe types"), ("display", "Display"), ("updates", "Updates"),
+             ("data", "Data"), ("about", "Help & about")]
+_ZOOMS: dict = {"auto": "Auto — fits the screen", 0.9: "90 %", 1.0: "100 %", 1.1: "110 %", 1.25: "125 %",
+                1.5: "150 %"}
 
 
 def settings_view(state: PageState) -> None:
@@ -34,7 +36,8 @@ def settings_view(state: PageState) -> None:
                         "click", _go).mark(f"settings-{key}"):
                     span(label, "nav-label")
         with div("page"):
-            {"models": _models, "updates": _updates, "data": _data, "about": _about}[state.settings_tab](state)
+            {"models": _models, "display": _display, "updates": _updates, "data": _data,
+             "about": _about}.get(state.settings_tab, _models)(state)
 
 
 # ── Models ───────────────────────────────────────────────────────────────────
@@ -188,6 +191,26 @@ def _updates(state: PageState) -> None:
         span("Installed version", "k")
         span(VERSION)
     button("Check for updates now", lambda: check_now(state.banner), icon="system_update")
+
+
+def _display(state: PageState) -> None:
+    with div():
+        div("page-title", text="Display")
+        div("page-sub", text="How large the app is drawn. Auto makes it larger on big screens.")
+    current = system.window_zoom()
+    options = dict(_ZOOMS)
+    if current not in options:      # set with Ctrl + mouse wheel
+        options[current] = f"{float(current) * 100:.0f} %"
+
+    def _set(e):
+        system.set_window_zoom(e.value)
+        notify("Display size saved" if lifecycle.in_window() else
+               "Saved for the app window; in a browser use Ctrl + / Ctrl −")
+    with div("card", "card-pad"), div("kv"):
+        span("Size", "k")
+        field(ui.select(options, value=current, on_change=_set), "w-lg").mark("display-zoom")
+        span("Zoom", "k")
+        span("Ctrl + mouse wheel zooms too; the app remembers the size.", "muted")
 
 
 def _data(state: PageState) -> None:

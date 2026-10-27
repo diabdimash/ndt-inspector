@@ -79,9 +79,6 @@ body { font-size: 13px; line-height: 1.4; }
 .brand-mark { width: 22px; height: 22px; flex: 0 0 22px; }
 .brand-mark svg { display: block; width: 100%; height: 100%; }
 .brand-name { font-size: 13px; font-weight: 600; }
-.hist { margin-left: auto; display: flex; gap: 2px; }
-.hist .q-btn.btn-icon { width: 24px; height: 24px; min-height: 24px; }
-.hist-btn.off { opacity: .35; pointer-events: none; }
 .nav-section { font-size: 11px; font-weight: 500; color: var(--muted); padding: 12px 8px 4px; }
 .nav-item {
   display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: var(--radius);
@@ -107,6 +104,8 @@ body { font-size: 13px; line-height: 1.4; }
   display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600;
 }
 .side-user { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.side-ver { font-size: 12px; color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: var(--radius); }
+.side-ver:hover { background: var(--hover); color: var(--text); }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 /* The routed screen area: children span the full width */
@@ -127,6 +126,7 @@ body { font-size: 13px; line-height: 1.4; }
 .tb-hint { font-size: 12px; color: var(--muted); margin-left: 4px; }
 .vsep { width: 1px; height: 20px; background: var(--border); margin: 0 6px; flex: 0 0 1px; }
 .page { padding: 24px; width: 100%; max-width: 1080px; display: flex; flex-direction: column; gap: 20px; }
+.page.wide { max-width: none; padding: 20px; }   /* lines up with the breadcrumb above */
 .page-title { margin: 0; font-size: 18px; font-weight: 600; }
 .page-sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
 .footnote { padding: 8px 16px; font-size: 12px; color: var(--muted); }
@@ -303,6 +303,8 @@ kbd, .kbd {
   max-width: calc(100% - 260px); overflow-x: auto;
 }
 .selbar-count { font-weight: 500; margin-right: 8px; }
+.selbar.editing { gap: 8px; }
+.selbar-hint { font-size: 12px; margin: 0 2px; }
 .menu-form { padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 220px; }
 
 /* ── Empty states, cards, notes ─────────────────── */
@@ -312,7 +314,6 @@ kbd, .kbd {
 }
 .empty .q-icon { font-size: 40px; color: #c9c9c9; }
 .empty-title { font-size: 15px; font-weight: 600; color: var(--text); }
-.empty.stopped { margin-top: 15vh; }
 .card { border: 1px solid var(--border); border-radius: var(--radius-lg); background: #fff; }
 .card-pad { padding: 12px 16px; }
 .note {
@@ -506,9 +507,8 @@ kbd, .kbd {
   .sidebar { flex-basis: 52px; width: 52px; padding: 12px 6px; }
   .sidebar .brand-name, .sidebar .nav-label, .sidebar .nav-section,
   .sidebar .side-user, .sidebar .avatar { display: none; }
-  .sidebar .brand, .sidebar .hist, .side-foot { flex-direction: column; }
+  .sidebar .brand, .side-foot { flex-direction: column; }
   .sidebar .brand { padding: 4px 0 10px; }
-  .sidebar .hist { margin-left: 0; }
   .sidebar .nav-item { justify-content: center; padding: 0; }
   .side-foot { padding: 8px 0 0; }
   .selbar { left: 50%; max-width: calc(100% - 32px); }
@@ -728,18 +728,19 @@ img.cscan { display: block; height: 260px; width: 100%; max-width: none; image-r
 
 /* ── Guided tour (views/tour.py draws it in the browser) ── */
 .tour { position: fixed; inset: 0; z-index: 9000; }
-.tour-spot { position: fixed; border-radius: 8px; pointer-events: none; transition: all .2s ease;
+.tour-spot { position: fixed; border-radius: 8px; pointer-events: none;
+  transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease;
   box-shadow: 0 0 0 3px var(--accent), 0 0 0 9999px rgba(20, 20, 20, .45); }
 .tour-spot.none { left: 50% !important; top: 50% !important; width: 0 !important; height: 0 !important;
   box-shadow: 0 0 0 9999px rgba(20, 20, 20, .45); }
-.tour-card { position: fixed; width: 320px; background: #fff; border-radius: 8px; padding: 14px 16px;
+.tour-card { position: fixed; width: 320px; transition: left .25s ease, top .25s ease; background: #fff; border-radius: 8px; padding: 14px 16px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, .25); font-size: 13px; line-height: 1.5; color: var(--text-2); }
 .tour-k { font-size: 11px; font-weight: 600; color: var(--accent); }
 .tour-t { font-size: 15px; font-weight: 600; color: var(--text); margin: 2px 0 4px; }
 .tour-row { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
-.tour-dots { display: flex; gap: 4px; margin-right: auto; }
-.tour-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
-.tour-dots i.on { background: var(--accent); }
+.tour-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--border-strong); margin-right: 8px; overflow: hidden; }
+.tour-bar i { display: block; height: 100%; background: var(--accent); transition: width .2s ease; }
+.tour.busy .tour-btn { pointer-events: none; }   /* no double clicks while a step opens its screen */
 .tour-btn { height: 28px; padding: 0 10px; border-radius: var(--radius); border: 1px solid var(--border-strong);
   background: #fff; color: var(--text); font: 500 13px Inter, 'Segoe UI', system-ui, sans-serif; cursor: pointer; }
 .tour-btn:hover { background: var(--hover); }
@@ -751,3 +752,7 @@ img.cscan { display: block; height: 260px; width: 100%; max-width: none; image-r
 .help-card { display: flex; flex-direction: column; gap: 8px; max-width: 720px; margin-bottom: 12px; }
 .help-title { font-weight: 600; font-size: 14px; }
 .licence-text { white-space: pre-wrap; font-size: 12.5px; line-height: 1.5; max-height: 60vh; overflow: auto; color: var(--text-2); }
+
+/* Add files: the count and the Cancel / Add buttons on one row under the list */
+.upload-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.upload-foot .dlg-actions { margin: 0; }

@@ -134,7 +134,7 @@ class FilePanel:
     # ── Life cycle ──────────────────────────────────────────────────
     def open(self) -> None:
         with new_dialog(self.state.dialog_host) as dlg:
-            self.dlg = dlg
+            self.dlg = self.state.panel = dlg
             dlg.props("position=right full-height")
             dlg.on_value_change(self._closed)   # the X button, Esc and a backdrop click alike
             with ui.card().classes("panel wide").props(f'aria-label="{html.escape(self.fa.filename)}"'):
@@ -153,6 +153,8 @@ class FilePanel:
         if e.value:
             return
         self.state.busy = False
+        if self.state.panel is self.dlg:
+            self.state.panel = None
         self.fa.release_detail()   # cell lists and grid are reloaded when needed
         if self.on_close:
             self.on_close()

@@ -27,7 +27,7 @@ jobs:
         run: python -m ruff check .
 
       - name: Type check
-        run: python -m mypy core export services models.py views app.py main.py release.py build_app.py ui_common.py
+        run: python -m mypy core export services models.py views app.py main.py release.py build_app.py ui_common.py window_host.py
 
       - name: Tests
         run: python -m pytest --cov --cov-report=term-missing:skip-covered

@@ -5,11 +5,9 @@ The packaged app shows its screens in a window of its own (pywebview on
 Microsoft Edge WebView2); closing the window stops the app. Where WebView2
 is missing, or with NDT_BROWSER=1, it uses a browser tab instead and stops
 by itself once the last tab has been closed for a short while (a page
-reload reconnects well within the grace period). Either way:
-  - the sidebar has a Quit button,
-  - starting it while it is already running brings the running copy to the
-    front instead of starting a second server (a per-log-on mutex closes
-    the race between two quick double-clicks).
+reload reconnects well within the grace period). Starting it while it is already running brings the running copy to the
+front instead of starting a second server (a per-log-on mutex closes the
+race between two quick double-clicks).
 
 The local server only answers the app's window or browser: requests must carry the
 per-launch access key (given to the browser once in the URL, then kept in
@@ -31,11 +29,10 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from nicegui import app, background_tasks, ui
+from nicegui import app, background_tasks
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
 from core.paths import get_data_dir
-from ui_common import button, div, new_dialog
 
 log = logging.getLogger(__name__)
 
@@ -174,6 +171,43 @@ def focus_window() -> bool:
     return True
 
 
+# Title bar and border in the app's colours (sidebar grey, border grey, text)
+# instead of the system's; Windows 11 only, ignored elsewhere
+_FRAME_COLOURS = {35: 0xFAFAFA, 36: 0x333333, 34: 0xEBEBEB}   # DWMWA_CAPTION / TEXT / BORDER_COLOR
+
+
+def style_window_frame(timeout: float = 30.0) -> bool:
+    """Wait for the app window (a child process) and colour its frame."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    import multiprocessing
+    from ctypes import wintypes
+    user32, dwmapi = ctypes.windll.user32, ctypes.windll.dwmapi
+    seen: dict = {"pids": set(), "windows": []}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _each(hwnd, _):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in seen["pids"] and user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd):
+            seen["windows"].append(hwnd)
+        return True
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        seen["pids"], seen["windows"] = {p.pid for p in multiprocessing.active_children()}, []
+        user32.EnumWindows(_each, 0)
+        for hwnd in seen["windows"]:
+            for attr, rgb in _FRAME_COLOURS.items():
+                colour = wintypes.DWORD(((rgb & 0xFF) << 16) | (rgb & 0xFF00) | (rgb >> 16))   # 0x00BBGGRR
+                dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd), attr, ctypes.byref(colour), ctypes.sizeof(colour))
+        if seen["windows"]:
+            return True
+        time.sleep(0.2)
+    return False
+
+
 def _hostname(host: str) -> str:
     host = (host or "").strip().lower()
     if host.startswith("["):                 # [::1]:8090
@@ -286,6 +320,8 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool,
             background_tasks.create(_open_browser_when_ready(), name="open-browser")
         if auto_stop:
             threading.Thread(target=watch_for_stop, name="exit-watch", daemon=True).start()
+        if window:
+            threading.Thread(target=style_window_frame, name="window-frame", daemon=True).start()
 
     def _shutdown():
         try:
@@ -350,35 +386,3 @@ def shutdown(force_after: float = FORCE_EXIT_AFTER) -> None:
         _force_exit(f"Server did not stop within {force_after:.0f}s")
     threading.Thread(target=_force, name="force-exit", daemon=True).start()
     app.shutdown()
-
-
-_STOPPED_PAGE_JS = (
-    # The app stylesheet stays loaded in <head>, so its classes still apply
-    'document.body.innerHTML = \'<div class="empty stopped">'
-    '<div class="empty-title">NDT Inspector has stopped</div>'
-    '<div>Your work is saved. You can close this tab.</div>'
-    '<div class="faint">Start it again from the NDT Inspector shortcut.</div></div>\';'
-)
-
-
-async def stop_app():
-    """Shut the server down: the app window closes with it; a browser tab
-    shows a 'stopped' page first."""
-    if not _window:
-        ui.run_javascript(_STOPPED_PAGE_JS)
-        await asyncio.sleep(0.5)
-    shutdown()
-
-
-def quit_button():
-    """Button that stops the app after a confirmation."""
-    def _confirm():
-        with new_dialog() as dlg, ui.card().classes("dlg"):
-            div("dlg-title", text="Quit NDT Inspector?")
-            div("dlg-text", text="Everything is saved. Open the app again from its shortcut.")
-            with div("dlg-actions"):
-                button("Cancel", dlg.close, kind="ghost")
-                button("Quit", stop_app, kind="danger-solid", icon="power_settings_new")
-        dlg.open()
-
-    button(icon="power_settings_new", kind="icon ghost", on_click=_confirm, tooltip="Quit NDT Inspector")

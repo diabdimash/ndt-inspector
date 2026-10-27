@@ -85,7 +85,7 @@ window). Before pushing, run the same checks CI runs:
 ```
 
 ```bash
-.venv\Scripts\python -m mypy core export services models.py views app.py main.py release.py build_app.py ui_common.py tools
+.venv\Scripts\python -m mypy core export services models.py views app.py main.py release.py build_app.py ui_common.py window_host.py tools
 ```
 
 ```bash

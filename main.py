@@ -23,6 +23,14 @@ else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, BASE_DIR)
 
+# The app window runs in a child process (the only one the app starts); set
+# it up before the window exists. Packaged, the child is this exe started
+# with --multiprocessing-fork; from source, Python imports this file in the
+# child as __mp_main__ (and has already replaced sys.argv).
+if "--multiprocessing-fork" in sys.argv or __name__ == "__mp_main__":
+    import window_host
+    window_host.prepare()
+
 
 def selftest() -> int:
     """Exercise every bundled dependency without starting the UI."""

@@ -33,6 +33,8 @@ class PageState:
         self.review_block: tuple[int, int, int, int] | None = None
         self.settings_tab: str = "models"
         self.uploads: list = []   # UploadPreviews waiting for confirmation
+        self.selbar_threshold = False   # the selection bar is editing the threshold inline
+        self.panel = None   # the open file inspector's dialog; leaving the screen closes it
         # Page-level element that hosts dialogs, outside every refreshable
         # area (set by the shell)
         self.dialog_host = None

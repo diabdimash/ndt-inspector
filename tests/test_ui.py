@@ -85,9 +85,10 @@ async def _set(user, marker, value):
 
 # ── Navigation ───────────────────────────────────────────────────────────────
 
-def test_every_screen_keeps_the_sidebar_and_history_arrows():
-    """The app window has no browser buttons: every screen must offer
-    Back / Forward and a way to Sessions and Settings."""
+def test_every_screen_has_a_way_out():
+    """The app window has no browser buttons: every screen keeps the sidebar
+    (Sessions, Settings, the version that checks for updates) and every
+    screen below a session has a breadcrumb back up."""
     import app
     sid, file_id = _seed()
 
@@ -97,8 +98,30 @@ def test_every_screen_keeps_the_sidebar_and_history_arrows():
                          f"/session/{sid}/review?file={file_id}", f"/session/{sid}/upload",
                          "/session/no-such-session"):
                 await user.open(path)
-                for mark in ("history-back", "history-forward", "nav-Sessions", "nav-Settings"):
+                for mark in ("nav-Sessions", "nav-Settings", "version"):
                     await user.should_see(marker=mark)
+                if path.startswith(f"/session/{sid}"):
+                    await user.should_see(marker="crumb-sessions")
+    _run(scenario)
+
+
+def test_leaving_the_screen_closes_the_file_inspector():
+    """Settings clicked in the sidebar with a file open must not leave the
+    inspector lying over the Settings screen."""
+    import app
+    _seed()
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            await user.open("/")
+            await user.should_see("Joint12_BR.csv")
+            user.find(marker="open-Joint12_BR.csv").click()
+            await user.should_see("Thin areas", retries=50)
+            user.find(marker="nav-Settings").click()
+            await user.should_see("Models & pipe types")
+            # closed dialogs stay in the simulated page, so check that none is open
+            await asyncio.sleep(0.2)
+            assert not [d for d in user.find(kind=ui.dialog).elements if d.value]
     _run(scenario)
 
 
@@ -228,6 +251,8 @@ def test_apply_preset_and_minimum_to_selected_files():
             boxes = sorted(user.find(kind=ui.checkbox).elements, key=lambda e: e.id)
             boxes[2].value = True
             await user.should_see("1 selected")
+            await _click(user, "bulk-threshold")             # the bar turns into the editor
+            await user.should_see(marker="bulk-threshold-value")
             await _set(user, "bulk-threshold-value", 12.0)
             await _click(user, "bulk-threshold-set")
             await user.should_see("Threshold set to 12 mm for 1 file")
@@ -586,26 +611,6 @@ def test_check_now_reports_each_outcome(monkeypatch):
             user.find(kind=ui.button, content="Check for updates now").click()
             await user.should_see("You have the latest version")
     _run(scenario)
-
-
-def test_quit_asks_first(monkeypatch):
-    import app
-    from views import lifecycle
-    stopped = []
-
-    async def fake_stop():
-        stopped.append(True)
-    monkeypatch.setattr(lifecycle, "stop_app", fake_stop)
-
-    async def scenario():
-        async with user_simulation(root=app.create_page) as user:
-            await user.open("/")
-            quit_btn = next(e for e in user.find(kind=ui.button).elements if e.props.get("icon") == "power_settings_new")
-            UserInteraction(user, {quit_btn}, None).click()
-            await user.should_see("Quit NDT Inspector?")
-            user.find(kind=ui.button, content="Cancel").click()
-    _run(scenario)
-    assert stopped == []
 
 
 def test_file_panel_ascan_section_and_history(tmp_path):

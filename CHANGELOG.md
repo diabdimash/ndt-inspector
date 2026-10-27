@@ -3,6 +3,36 @@
 All notable changes to NDT Inspector. Versions follow MAJOR.MINOR.PATCH;
 the version in `version.py` and the release tag must match.
 
+## 2.5.2
+
+- Setting the threshold of several files no longer opens a floating menu:
+  Threshold turns the selection bar itself into the editor (value, Set,
+  Remove, Cancel; Enter sets, Esc cancels), with the current values shown.
+- The guided tour covers the whole app in 20 steps: the session, the
+  selection bar, reports, adding files, the file inspector's Map, Profile
+  and Cells, the A-scan review (waveform, cursors, Real / Not real keys,
+  the queue), models and pipe presets, updates, data and help. Back works
+  across screens.
+- Sidebar: Quit and the update button are gone (closing the window quits;
+  the version at the bottom checks for updates when clicked), and so are
+  the back / forward arrows — every screen has the sidebar and, below a
+  session, a breadcrumb or close button; Alt + ← / → still work.
+- The window's title bar and border take the app's colours (Windows 11)
+  and the title is just "NDT Inspector".
+- Add files uses the full width, lined up with the breadcrumb, with the
+  count and the Cancel / Add buttons on one row.
+- Going to another screen with a file open closes the file inspector
+  instead of leaving it over the new screen.
+- Sharp text on every monitor: the window is per-monitor DPI aware, so
+  Windows no longer stretches it (blurry) on a screen whose scaling
+  differs from the main one.
+- Larger on big screens: Settings → Display sets the size (Auto, 90–150 %);
+  Auto draws the app larger on large monitors and follows the window to
+  another monitor. Ctrl + mouse wheel zooms too, and the size is
+  remembered.
+- The tour no longer flickers between steps: the card stays put and the
+  outline slides to the next part instead of jumping.
+
 ## 2.5.1
 
 - Updating takes one click: Install & restart downloads the update, then

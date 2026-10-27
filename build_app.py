@@ -173,7 +173,7 @@ def prepare_staging():
     STAGING_DIR.mkdir()
 
     # Copy all source files
-    for f in ["main.py", "app.py", "models.py", "ui_common.py", "version.py"]:
+    for f in ["main.py", "app.py", "models.py", "ui_common.py", "version.py", "window_host.py"]:
         src = ROOT / f
         if src.exists():
             shutil.copy2(src, STAGING_DIR / f)
