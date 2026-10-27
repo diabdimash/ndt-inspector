@@ -58,7 +58,7 @@ def cell_stack(fa: FileAnalysis):
     """Stacked bar of what the file's cells are."""
     s = fa.stats
     if not s or not s.total_cells:
-        span("—", "faint")
+        span("-", "faint")
         return
     parts = [("k-valid", s.valid_cells - s.below_min_real), ("k-real", s.below_min_real),
              ("k-empty", s.empty_or_zero), ("k-neg", s.negative_values),
@@ -251,7 +251,7 @@ def _summary(state: PageState) -> None:
                         status_chip(kind, n)
         thinnest = min(((f.stats.min_value, f.filename) for f in state.files
                         if f.stats and f.stats.min_value is not None), default=None)
-        _stat("Thinnest valid reading", f"{thinnest[0]:.2f} mm" if thinnest else "—",
+        _stat("Thinnest valid reading", f"{thinnest[0]:.2f} mm" if thinnest else "-",
               thinnest[1] if thinnest else "")
         with div("stat"):
             div("stat-label", text="Below threshold")
@@ -345,7 +345,7 @@ def _row(state: PageState, fa: FileAnalysis, idx: int, changed, summary) -> None
                 span(fmt_mm(s.max_value if s else None))
             with ui.element("td").classes("r"):
                 inp = field(ui.number(value=fa.minimum_mm if fa.minimum_mm > 0 else None,
-                                      placeholder="—", min=0), "inline", "w-xs", "num-right")
+                                      placeholder="-", min=0), "inline", "w-xs", "num-right")
                 inp.props["aria-label"] = f"Threshold for {fa.filename}"   # set as a value, not parsed
                 inp.mark(marker("min", fa.filename))
 

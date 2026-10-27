@@ -1,5 +1,5 @@
 """
-NDT Inspector — Build Script
+NDT Inspector - Build Script
 
 Mirrors nicegui-pack exactly (which is confirmed working),
 then adds Cython compilation for business logic protection, and wraps the
@@ -29,7 +29,7 @@ APP_NAME = "NDT Inspector"
 ROOT = Path(__file__).parent
 STAGING_DIR = ROOT / "_staging"
 
-# Only compile business logic — UI files break with Cython
+# Only compile business logic - UI files break with Cython
 SOURCE_DIRS_COMPILE = ["core", "export", "services"]
 SOURCE_FILES_COMPILE = ["models.py"]
 

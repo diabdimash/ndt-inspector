@@ -182,7 +182,7 @@ def test_only_one_download_at_a_time(tmp_path, keys):
 
 
 @pytest.mark.skipif(__import__("os").name != "nt", reason="Windows update script")
-@pytest.mark.parametrize("folder", ["Tools 100%", "Ünïcødé & (x) ^y", "中文 — ü!%PATH%"])
+@pytest.mark.parametrize("folder", ["Tools 100%", "Ünïcødé & (x) ^y", "中文 - ü!%PATH%"])
 def test_update_script_swaps_build_and_keeps_user_files(tmp_path, monkeypatch, folder):
     """Runs the real .cmd against dummy app folders (no app is started)."""
     import subprocess

@@ -1,7 +1,7 @@
 """File inspector: a wide panel from the right about one grid.
 
 A sidebar on the left holds the file's record: its settings (pipe type,
-nominal, threshold, A-scan file — the editable values sit in field boxes)
+nominal, threshold, A-scan file - the editable values sit in field boxes)
 and its read-only facts. On the right, the results and what the cells are,
 then three tabs: Map shows every cell of the joint unrolled flat (rows along
 the joint, columns around it) with the thin areas listed above it, and cells
@@ -300,7 +300,7 @@ class FilePanel:
     def _facts(self) -> None:
         fa, s = self.fa, self.fa.stats
         with self._side_row("Model"):
-            span(fa.manufacturer or "—", "side-ro")
+            span(fa.manufacturer or "-", "side-ro")
         with self._side_row("Grid"):
             span(f"{fa.size_str}", "side-ro").tooltip("positions along the joint × angles around it")
         if s:
@@ -330,11 +330,11 @@ class FilePanel:
                         div("stat-num", "c-fail" if s.below_minimum else "", text=f"{s.below_minimum:,}")
                         span(f"open · {s.below_min_real:,} confirmed real", "faint")
                     else:
-                        div("stat-num", "faint", text="—")
+                        div("stat-num", "faint", text="-")
                         span("set a threshold", "faint")
                 with div("stat-card"):
                     span("Thinnest reading", "stat-label")
-                    div("stat-num", text=f"{thinnest:.2f} mm" if thinnest is not None else "—")
+                    div("stat-num", text=f"{thinnest:.2f} mm" if thinnest is not None else "-")
                     span(f"{thinnest / fa.nominal_mm * 100:.1f}% of nominal"
                          if thinnest is not None and fa.nominal_mm > 0 else "", "faint")
                 with div("stat-card"):
@@ -493,11 +493,11 @@ class FilePanel:
                                           (f"{a.from_angle} – {a.to_angle}", ""),
                                           (f"{a.cells:,}", "r"),
                                           (f"{a.min_value:.2f} mm", "r c-fail"),
-                                          (f"{a.min_value / nom * 100:.0f}%" if nom > 0 else "—", "r")]:
+                                          (f"{a.min_value / nom * 100:.0f}%" if nom > 0 else "-", "r")]:
                             with ui.element("td").classes(cls):
                                 span(text)
                         with ui.element("td"):
-                            span(f"{a.real} real" if a.real else "—", "muted")
+                            span(f"{a.real} real" if a.real else "-", "muted")
                         with ui.element("td").classes("r"), div("row-actions"):
                             span("Profile", "link").on("click.stop", lambda i=i: self._area_profile(i)).mark(
                                 f"area-profile-{i}")
@@ -667,7 +667,7 @@ class FilePanel:
                         ("Position", f"{cell['position']} mm · row {cell['row_idx'] + 1}"),
                         ("Angle", f"{cell['angle']}° · column {cell['col_idx'] + 1}"),
                         ("Thickness", f"{cell['value']:.2f} mm" if cell["value"] is not None else "No reading"),
-                        ("Of nominal", f"{cell['pct_nominal']:.1f}%" if cell["pct_nominal"] else "—")]:
+                        ("Of nominal", f"{cell['pct_nominal']:.1f}%" if cell["pct_nominal"] else "-")]:
                     with div("sel-fact"):
                         span(label, "muted")
                         span(value, "num", "text-weight-medium")
@@ -696,7 +696,7 @@ class FilePanel:
                 for label, value, cls in [
                         ("Along the joint", f"{b.from_pos} – {b.to_pos} mm", ""),
                         ("Around", f"{b.from_angle} – {b.to_angle}°", ""),
-                        ("Thinnest", f"{b.thinnest:.2f} mm" if b.thinnest is not None else "—", ""),
+                        ("Thinnest", f"{b.thinnest:.2f} mm" if b.thinnest is not None else "-", ""),
                         ("Below threshold", f"{b.below:,} open · {b.real:,} real", "c-fail" if b.below else "")]:
                     with div("sel-fact"):
                         span(label, "muted")
@@ -861,15 +861,15 @@ class FilePanel:
         issue = "infinite" if c.issue == "above" and c.value >= INFINITE_VALUE_MM else c.issue
         with ui.element("tr"):
             for text, cls in [(c.row_pos, ""), (c.col_pos, ""),
-                              (f"{c.value:.3f}" if c.value else "—", "r"),
-                              (f"{c.value / nom * 100:.1f}%" if c.value and nom > 0 else "—", "r")]:
+                              (f"{c.value:.3f}" if c.value else "-", "r"),
+                              (f"{c.value / nom * 100:.1f}%" if c.value and nom > 0 else "-", "r")]:
                 with ui.element("td").classes(cls):
                     span(str(text))
             with ui.element("td"):
                 badge(_ISSUE_LABELS.get(issue, issue), "fail" if issue == "below_min" else "")
             with ui.element("td"):
                 if issue != "below_min":
-                    span("—", "faint")
+                    span("-", "faint")
                 elif rev:
                     decision_badge(rev["is_real"])
                 else:

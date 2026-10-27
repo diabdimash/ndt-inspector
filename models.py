@@ -169,7 +169,7 @@ class FileAnalysis:
 
     @property
     def size_str(self) -> str:
-        return self.grid_file.size_str if self.grid_file else "—"
+        return self.grid_file.size_str if self.grid_file else "-"
 
 
 def sort_key(fa: FileAnalysis, column: str):

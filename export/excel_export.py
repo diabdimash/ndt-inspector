@@ -106,7 +106,7 @@ def _table(ws: Worksheet, name: str, first_row: int, headers: list[str], rows: l
     for row in rows:
         r += 1
         for col, v in enumerate(row, 1):
-            c = ws.cell(row=r, column=col, value="—" if v is None else v)
+            c = ws.cell(row=r, column=col, value="-" if v is None else v)
             c.font = _BODY
             c.alignment = _CENTER
             fmt = formats[col - 1]
@@ -161,7 +161,7 @@ def _summary(ws: Worksheet, files: list[dict], session: str, model: str, generat
     _tile(ws, 4, 5, "Average quality", avg, f"lowest {lowest['quality_pct']:.1f}%" if lowest and n > 1 else "",
           "0.0%")
     _tile(ws, 4, 8, "Good / Warning / Fail", f"{good} / {warn} / {n - good - warn}")
-    _tile(ws, 4, 11, "Thinnest valid reading", f"{thinnest['min_value']:.2f} mm" if thinnest else "—",
+    _tile(ws, 4, 11, "Thinnest valid reading", f"{thinnest['min_value']:.2f} mm" if thinnest else "-",
           thinnest["filename"] if thinnest else "", width=3)
 
     head = ["#", "File", "Pipe type", "Nominal (in)", "Grid", "Quality", "Status", "Valid", "Empty",
@@ -198,7 +198,7 @@ def _block(ws: Worksheet, row: int, col: int, title: str, items: list[tuple[str,
     for i, (k, v, fmt) in enumerate(items, 1):
         lc = ws.cell(row=row + i, column=col, value=k)
         lc.font, lc.fill, lc.border = _LABEL, _LABEL_FILL, _BORDER
-        vc = ws.cell(row=row + i, column=col + 1, value="—" if v is None else v)
+        vc = ws.cell(row=row + i, column=col + 1, value="-" if v is None else v)
         vc.font, vc.border, vc.alignment = _VALUE, _BORDER, _LEFT
         if fmt and v is not None:
             vc.number_format = fmt
@@ -253,7 +253,7 @@ def _file_sheet(wb, idx: int, f: dict) -> None:
     if cells:
         room = _EXCEL_MAX_ROWS - r - 3
         truncated = len(cells) - room if len(cells) > room else 0
-        title = f"Cells — {len(cells):,}" + (f" (first {room:,} shown: Excel row limit)" if truncated else "")
+        title = f"Cells - {len(cells):,}" + (f" (first {room:,} shown: Excel row limit)" if truncated else "")
         ws.cell(row=r, column=1, value=title).font = _SECTION
         with_review = any(c["issue"] == "below_min" for c in cells)
         head = ["Position", "Angle", "Thickness (mm)", "Issue"] + (

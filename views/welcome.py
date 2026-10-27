@@ -44,7 +44,7 @@ def welcome_view(state: PageState, new_session) -> None:
         div("welcome-title", text="Check UT thickness data before it leaves the site")
         div("welcome-text", text="NDT Inspector reads the thickness grids from your scanner, scores how "
                                  "much of each joint holds a valid reading, and helps you confirm thin "
-                                 "spots on the A-scan — then writes the report.")
+                                 "spots on the A-scan - then writes the report.")
         with div("welcome-steps"):
             for art, title, text in STEPS:
                 with div("welcome-step"):

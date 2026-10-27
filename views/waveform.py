@@ -118,11 +118,11 @@ def readout(uid: str) -> str:
     """Front / back / thickness readings under the waveform."""
     return (f'<div class="wave-readout">'
             f'<div class="ro front"><span class="ro-k">Front wall</span>'
-            f'<b id="fval-{uid}">—</b><span class="ro-u">mm</span></div>'
+            f'<b id="fval-{uid}">-</b><span class="ro-u">mm</span></div>'
             f'<div class="ro back"><span class="ro-k">Back wall</span>'
-            f'<b id="bval-{uid}">—</b><span class="ro-u">mm</span></div>'
+            f'<b id="bval-{uid}">-</b><span class="ro-u">mm</span></div>'
             f'<div class="ro thick"><span class="ro-k">Measured thickness</span>'
-            f'<b id="tval-{uid}">—</b><span class="ro-u">mm</span></div>'
+            f'<b id="tval-{uid}">-</b><span class="ro-u">mm</span></div>'
             f'<span class="ro-hint">Drag a cursor to measure again</span></div>')
 
 

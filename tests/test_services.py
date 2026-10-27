@@ -333,13 +333,13 @@ def test_format_helpers():
     from ui_common import fmt_mm, fmt_when, initials, marker
     now = datetime.now()
     assert fmt_when(now.isoformat()).startswith("Today ")
-    assert fmt_when("") == "—" and fmt_when("not a date") == "not a date"
+    assert fmt_when("") == "-" and fmt_when("not a date") == "not a date"
     earlier = now.replace(month=1, day=2) if now.month > 1 else now - timedelta(days=40)
     if earlier.year == now.year:
         assert fmt_when(earlier.isoformat()) == f"{earlier:%b} {earlier.day}"
     assert fmt_when("2001-02-03T04:05:06") == "2001-02-03"
     assert initials("di.abdimash") == "DA" and initials("") == "?"
-    assert fmt_mm(None) == "—" and fmt_mm(1.234) == "1.23"
+    assert fmt_mm(None) == "-" and fmt_mm(1.234) == "1.23"
     assert marker("nom", "Main Tube", "Slick") == "nom-Main_Tube-Slick"
 
 

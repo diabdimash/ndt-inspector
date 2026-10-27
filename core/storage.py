@@ -378,7 +378,7 @@ def delete_session(session_id: str):
 
 
 def list_sessions() -> list[dict]:
-    """List all sessions with file counts and quality stats. Instant — no grid data read."""
+    """List all sessions with file counts and quality stats. Instant - no grid data read."""
     conn = _get_conn()
     rows = conn.execute("""
         SELECT s.id, s.name, s.manufacturer, s.created_at, s.updated_at,
@@ -527,7 +527,7 @@ def delete_files(file_ids: list[int]):
 def load_session_meta(session_id: str) -> list[dict]:
     """
     Load all files for a session WITH cached stats but WITHOUT grid data.
-    This is the fast path for session open — no grid decompression at all.
+    This is the fast path for session open - no grid decompression at all.
     Returns list of dicts with file config + scalar stats.
     """
     conn = _get_conn()

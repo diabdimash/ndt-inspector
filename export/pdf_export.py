@@ -68,7 +68,7 @@ def _esc(text: Any) -> str:
 def _num(val: Any, d: int = 2, suffix: str = "") -> str:
     """Rounded half up, as Excel shows it (12.635 → 12.64), so both reports agree."""
     if val is None:
-        return "—"
+        return "-"
     rounded = Decimal(str(val)).quantize(Decimal(1).scaleb(-d), ROUND_HALF_UP)
     return f"{rounded:,.{d}f}{suffix}"
 
@@ -84,7 +84,7 @@ _NOTE = ParagraphStyle("note", parent=_BASE, fontSize=7.5, leading=10.5, alignme
 
 def _section(text: str, name: str = "") -> Paragraph:
     """A section heading in capitals; ``name`` (a file name) keeps its case."""
-    return Paragraph(_esc(text.upper()) + (f" — {_esc(name)}" if name else ""), _SECTION)
+    return Paragraph(_esc(text.upper()) + (f" - {_esc(name)}" if name else ""), _SECTION)
 
 
 def _grid_style() -> list:
@@ -121,7 +121,7 @@ class _Report:
     def __init__(self, session: str, model: str):
         now = datetime.now()
         self.session = session or "Untitled session"
-        self.model = model or "—"
+        self.model = model or "-"
         self.number = now.strftime("NDT-%Y%m%d-%H%M")
         self.date = now.strftime("%d %b %Y, %H:%M")
 
@@ -180,7 +180,7 @@ def _draw_frame(c: rl_canvas.Canvas, info: _Report, page: int, total: int) -> No
     c.drawString(x1 + 12, top - 15, "REPORT")
     c.setFont("Helvetica-Bold", 12.5)
     c.setFillColor(INK)
-    c.drawString(x1 + 12, top - 31, "UT wall-thickness data — quality report")
+    c.drawString(x1 + 12, top - 31, "UT wall-thickness data - quality report")
     session = info.session if len(info.session) <= 48 else info.session[:47] + "…"
     end = _label_value(c, x1 + 12, top - 49, "Session", session, 34)
     _label_value(c, end + 18, top - 49, "Model", info.model, 28)
@@ -193,7 +193,7 @@ def _draw_frame(c: rl_canvas.Canvas, info: _Report, page: int, total: int) -> No
     c.setFillColor(GREY)
     c.drawString(MARGIN, MARGIN - 14, f"{info.number} · {info.session}")
     c.drawRightString(PAGE_W - MARGIN, MARGIN - 14,
-                      "Data quality only — not a fitness-for-service or pipe-integrity assessment")
+                      "Data quality only - not a fitness-for-service or pipe-integrity assessment")
     c.restoreState()
 
 
@@ -349,7 +349,7 @@ def _map(m: dict) -> list:
             ends.append(f"<b>{label} {_num(cell['value'], 2, ' mm')}</b> ({dot}) at position "
                         f"{_esc(cell['position'])}, {_esc(cell['angle'])}°")
     if ends:
-        out += [Paragraph("   ·   ".join(ends) + "   — valid readings", _NOTE), Spacer(1, 3)]
+        out += [Paragraph("   ·   ".join(ends) + "   - valid readings", _NOTE), Spacer(1, 3)]
     return [*out, _legend(m.get("lo"), m.get("hi"))]
 
 
@@ -365,7 +365,7 @@ def _areas(areas: list[dict]) -> list:
     t = Table(rows, colWidths=[24, 50, 70, 70, 110, 80, 200, CONTENT_W - 604], repeatRows=1)
     t.setStyle(TableStyle(_grid_style()))
     more = f" ({len(areas) - MAX_AREAS} smaller ones not listed)" if len(areas) > MAX_AREAS else ""
-    return [CondPageBreak(90), _section(f"Thin areas — touching cells below the threshold{more}"), t]
+    return [CondPageBreak(90), _section(f"Thin areas - touching cells below the threshold{more}"), t]
 
 
 def _cells(f: dict) -> list:
@@ -373,7 +373,7 @@ def _cells(f: dict) -> list:
     if not cells:
         return []
     total = f.get("below_minimum_count", 0) + f.get("below_min_real_count", 0)
-    title = f"Cells below the threshold — {total:,}, thinnest first"
+    title = f"Cells below the threshold - {total:,}, thinnest first"
     if len(cells) > MAX_CELL_ROWS:
         title += f" (first {MAX_CELL_ROWS}; the Excel report lists every cell)"
     nominal = f.get("nominal_mm") or 0
@@ -382,7 +382,7 @@ def _cells(f: dict) -> list:
     for c in cells[:MAX_CELL_ROWS]:
         v = c.get("value")
         rows.append([str(c.get("row", "")), f"{c.get('col', '')}°", _num(v, 2, " mm"),
-                     f"{v / nominal * 100:.1f} %" if v is not None and nominal else "—",
+                     f"{v / nominal * 100:.1f} %" if v is not None and nominal else "-",
                      c.get("review") or "Open", _num(c.get("measured_mm"), 2, " mm"),
                      c.get("reviewer", ""), c.get("reviewed_at", "")])
     t = Table(rows, colWidths=[100, 70, 80, 70, 90, 90, 130, CONTENT_W - 630], repeatRows=1)
@@ -424,7 +424,7 @@ def export_to_pdf(
 ) -> Path:
     info = _Report(session_name, model)
     doc = BaseDocTemplate(str(output_path), pagesize=(PAGE_W, PAGE_H),
-                          title=f"{info.session} — quality report", author=generated_by or "NDT Inspector",
+                          title=f"{info.session} - quality report", author=generated_by or "NDT Inspector",
                           creator=f"NDT Inspector {__version__}")
     frame = Frame(MARGIN, MARGIN, CONTENT_W, PAGE_H - 2 * MARGIN - HEADER_H - 12,
                   leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)

@@ -1,5 +1,5 @@
 """
-NDT Data Quality Inspector — Entry Point
+NDT Data Quality Inspector - Entry Point
 
 Run (development): python main.py
 Run (packaged):    double-click NDT Inspector.exe (no console window; logs go

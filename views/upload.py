@@ -177,9 +177,9 @@ def _upload_row(state: PageState, p: UploadPreview, rows) -> None:
                      "Chosen by you" if p.pipe_type else "Could not tell from the name",
                      "upload-sub", "" if p.pipe_type else "c-warn")
             else:
-                span("—", "faint")
+                span("-", "faint")
         with ui.element("td"):
-            span(p.grid.size_str if p.grid else "—", "num")
+            span(p.grid.size_str if p.grid else "-", "num")
         with ui.element("td"):
             if not p.ok:
                 badge(p.error or "Could not read", "fail")

@@ -210,7 +210,7 @@ def calculate_stats_fast(
     val_min = float("inf")
     val_max = float("-inf")
 
-    # Hot loop — inlined type check, no function calls, no object creation
+    # Hot loop - inlined type check, no function calls, no object creation
     _float = float
     _isinstance = isinstance
     for row_idx, row in enumerate(grid_data):

@@ -18,7 +18,7 @@ from views.updates import check_now
 
 _SECTIONS = [("models", "Models & pipe types"), ("display", "Display"), ("updates", "Updates"),
              ("data", "Data"), ("about", "Help & about")]
-_ZOOMS: dict = {"auto": "Auto — fits the screen", 0.9: "90 %", 1.0: "100 %", 1.1: "110 %", 1.25: "125 %",
+_ZOOMS: dict = {"auto": "Auto - fits the screen", 0.9: "90 %", 1.0: "100 %", 1.1: "110 %", 1.25: "125 %",
                 1.5: "150 %"}
 
 

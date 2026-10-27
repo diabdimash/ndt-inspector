@@ -96,7 +96,7 @@ STEPS = [
              "wheel anywhere in the app; the size is remembered."},
     {"sel": ".settings .page", "go": [_SETTINGS], "pre": [_subnav("Updates")], "title": "Updates",
      "text": "The app looks for a new version when it starts and every few hours. A banner offers it; "
-             "Install & restart downloads it, checks its signature, installs and reopens — your data is "
+             "Install & restart downloads it, checks its signature, installs and reopens - your data is "
              "kept. Click the version in the sidebar to check now."},
     {"sel": ".settings .page", "go": [_SETTINGS], "pre": [_subnav("Data")], "title": "Your data",
      "text": "Sessions, files and reviews are stored on this PC, with a backup before every upgrade. "
@@ -106,7 +106,7 @@ STEPS = [
              "notices are here too."},
     {"title": "That's the tour",
      "text": "Try anything on the sample session; your own sessions are not touched. Close the window to "
-             "quit — everything is saved. Alt + ← / → go back and forward."},
+             "quit - everything is saved. Alt + ← / → go back and forward."},
 ]
 
 _JS = r"""

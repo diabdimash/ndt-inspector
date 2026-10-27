@@ -3,6 +3,10 @@
 All notable changes to NDT Inspector. Versions follow MAJOR.MINOR.PATCH;
 the version in `version.py` and the release tag must match.
 
+## 2.5.4
+
+- Text and formatting polish in the app and the Excel and PDF reports.
+
 ## 2.5.3
 
 ### New logo

@@ -207,12 +207,12 @@ def _session_row(state: PageState, r: session_service.SessionRow, selected: set,
                 div("avatar-sq", text=(r.display_name[:1] or "S").upper())
                 span(r.display_name)
         with ui.element("td"):
-            chip(r.manufacturer or "—")
+            chip(r.manufacturer or "-")
         with ui.element("td").classes("r"):
             span(str(r.file_count), "num")
         with ui.element("td"):
             if r.avg_quality is None:
-                span("—", "faint")
+                span("-", "faint")
             else:
                 quality_bar(r.avg_quality)
         with ui.element("td"):
@@ -222,7 +222,7 @@ def _session_row(state: PageState, r: session_service.SessionRow, selected: set,
                         if n:
                             status_chip(kind, n)
             else:
-                span("—", "faint")
+                span("-", "faint")
         with ui.element("td"):
             span(fmt_when(r.updated_at), "muted")
         with ui.element("td"):

@@ -143,13 +143,13 @@ def confirm(host, title: str, text: str, action: str, on_confirm, danger: bool =
 
 
 def fmt_mm(v: float | None, digits: int = 2) -> str:
-    return "—" if v is None else f"{v:.{digits}f}"
+    return "-" if v is None else f"{v:.{digits}f}"
 
 
 def fmt_when(iso: str) -> str:
     """'Today 11:20', 'Oct 24' or '2025-03-01' for an ISO time."""
     if not iso:
-        return "—"
+        return "-"
     try:
         t = datetime.fromisoformat(iso)
     except ValueError:
