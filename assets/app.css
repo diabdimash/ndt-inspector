@@ -71,7 +71,9 @@ body { font-size: 13px; line-height: 1.4; }
   display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600;
 }
 .brand-name { font-size: 13px; font-weight: 600; }
-.brand-ver { margin-left: auto; font-size: 12px; color: var(--muted); }
+.hist { margin-left: auto; display: flex; gap: 2px; }
+.hist .q-btn.btn-icon { width: 24px; height: 24px; min-height: 24px; }
+.hist-btn.off { opacity: .35; pointer-events: none; }
 .nav-section { font-size: 11px; font-weight: 500; color: var(--muted); padding: 12px 8px 4px; }
 .nav-item {
   display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: var(--radius);
@@ -492,7 +494,15 @@ kbd, .kbd {
 
 /* ── Small screens ──────────────────────────────── */
 @media (max-width: 900px) {
-  .sidebar { display: none; }
+  /* The sidebar shrinks to an icon rail, so every screen keeps its navigation */
+  .sidebar { flex-basis: 52px; width: 52px; padding: 12px 6px; }
+  .sidebar .brand-name, .sidebar .nav-label, .sidebar .nav-section,
+  .sidebar .side-user, .sidebar .avatar { display: none; }
+  .sidebar .brand, .sidebar .hist, .side-foot { flex-direction: column; }
+  .sidebar .brand { padding: 4px 0 10px; }
+  .sidebar .hist { margin-left: 0; }
+  .sidebar .nav-item { justify-content: center; padding: 0; }
+  .side-foot { padding: 8px 0 0; }
   .selbar { left: 50%; max-width: calc(100% - 32px); }
   .review, .settings { flex-direction: column; }
   .queue { flex: 0 0 auto; max-height: 220px; border-right: 0; border-bottom: 1px solid var(--border); }

@@ -3,6 +3,18 @@
 All notable changes to NDT Inspector. Versions follow MAJOR.MINOR.PATCH;
 the version in `version.py` and the release tag must match.
 
+## 2.4.1
+
+- NDT Inspector opens in a window of its own instead of a browser tab, and
+  closing the window quits it. Starting it again while it runs brings that
+  window to the front. Reports are saved with Windows' Save dialog. PCs
+  without Microsoft Edge WebView2 (part of Windows 11 and current Windows
+  10) keep using the browser.
+- Back and forward arrows at the top of the sidebar (also Alt+← / Alt+→
+  and the mouse's side buttons), since the window has no browser buttons.
+- In a narrow window the sidebar shrinks to icons instead of disappearing,
+  so Sessions, Settings, the recent sessions and Quit are always reachable.
+
 ## 2.4.0
 
 A new look and a faster review. Data from 2.3 is used as it is.
@@ -54,6 +66,18 @@ A new look and a faster review. Data from 2.3 is used as it is.
   and skipped.
 - Settings: models and pipe types (edit, add, delete, reset a built-in model
   to its standard values), updates, data folder, about.
+
+### Installing and updates
+- NDT Inspector now comes as an installer, `NDT-Inspector-2.4.0-Setup.exe`.
+  It installs for the current user without administrator rights (into
+  `%LOCALAPPDATA%\Programs\NDT Inspector`), adds a Start-menu entry, an
+  optional desktop icon and an uninstall entry in Settings → Apps.
+  Uninstalling keeps your data. Setup asks you to quit the app if it is
+  running.
+- In-app updates download the new installer and run it silently in the
+  app's folder; if it fails, the previous version is restored. Copies
+  unzipped by hand before 2.4 update from the zip as before, and their next
+  update moves them onto the installer.
 
 ### Code
 - Screens use a new service layer (`services/`) and never the database

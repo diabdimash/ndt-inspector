@@ -23,15 +23,31 @@ scans of riser pipe joints (Main Tube, Choke/Kill and Booster lines). Built on
 5. **Export** Excel (summary + per-file sheets, optional cell lists with review
    status) and PDF reports.
 
+## Installing
+
+Run `NDT-Inspector-<version>-Setup.exe`. It installs for the current Windows
+user only (no administrator rights needed) into
+`%LOCALAPPDATA%\Programs\NDT Inspector`, adds NDT Inspector to the Start
+menu (and, if ticked, the desktop) and to *Settings → Apps*, where it can be
+uninstalled. Uninstalling removes the program but keeps the data in
+`%LOCALAPPDATA%\NDTInspector`. Later versions install themselves from inside
+the app (see below); running a newer Setup by hand also works. If NDT
+Inspector is running, Setup asks you to quit it first.
+
 ## Starting and stopping (packaged app)
 
-- **Start:** double-click `NDT Inspector.exe` (or a shortcut to it). There
-  is no console window; the app opens in the default browser.
-- **Stop:** click the power button at the bottom of the sidebar, or just close the
-  browser tab. The app stops by itself about 20 seconds after the last tab
-  closes. Reloading the page is fine.
-- **Starting it again while it runs** opens the running copy instead of a
-  second one.
+- **Start:** *NDT Inspector* in the Start menu (or the desktop icon). It
+  opens in a window of its own (Microsoft Edge WebView2, part of Windows 11
+  and current Windows 10). Without WebView2, or with the environment
+  variable `NDT_BROWSER=1`, it opens in the default browser instead.
+- **Navigate:** the sidebar is on every screen (icons only in a narrow
+  window); its arrows go back and forward, as do Alt+← / Alt+→ and the
+  mouse's side buttons.
+- **Stop:** close the window, or click the power button at the bottom of the
+  sidebar. In a browser, the app stops by itself about 20 seconds after the
+  last tab closes; reloading the page is fine.
+- **Starting it again while it runs** brings the running copy to the front
+  instead of starting a second one.
 - The app only answers this browser on this PC: it listens on `127.0.0.1`,
   checks the Host header, and requires a per-launch access key (passed to
   the browser once, then kept in a cookie). Other users on a shared Windows
@@ -56,7 +72,8 @@ python -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-Then open <http://localhost:8090>. Before pushing, run the same checks CI runs:
+Then open <http://localhost:8090> (or set `NDT_WINDOW=1` to try the app
+window). Before pushing, run the same checks CI runs:
 
 ```bash
 .venv\Scripts\python -m ruff check .
@@ -83,13 +100,21 @@ and a dependency vulnerability audit on every push and pull request.
 
 ## Build the Windows app
 
-`BUILD.bat` (Cython-protected) or `BUILD_TEST.bat` (no compilation). The
-protected build needs *Visual Studio Build Tools → Desktop development with
-C++*. Every build finishes by running the packaged exe with `--selftest`
-(parse a sample, write an Excel and a PDF report), so a bundle with missing
-modules fails the build instead of failing in the field. `LICENSE.txt` and
-`THIRD_PARTY_NOTICES.txt` (generated from the bundled packages) are placed
-next to the exe.
+`BUILD.bat` makes the installer, `dist\NDT-Inspector-<version>-Setup.exe`,
+the one file to give to users. It compiles the business logic (`core`,
+`export`, `services`, `models.py`) with Cython, packages everything with
+PyInstaller into `dist\NDT Inspector\`, runs the packaged exe with
+`--selftest` (parse a sample, write an Excel and a PDF report, so a bundle
+with missing modules fails the build instead of failing in the field), and
+wraps that folder in an installer with Inno Setup (`installer\NDT
+Inspector.iss`). `LICENSE.txt` (shown by Setup) and `THIRD_PARTY_NOTICES.txt`
+(generated from the bundled packages) are installed next to the exe.
+
+It needs *Visual Studio Build Tools → Desktop development with C++* (for
+Cython) and [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`winget install JRSoftware.InnoSetup`). `BUILD_TEST.bat` is a quicker build
+without Cython that starts the app afterwards; use it to check a change, not
+to ship.
 
 ## Releases and automatic updates
 
@@ -107,26 +132,32 @@ newer version exists, and update themselves on **Install & restart**.
 
 The *Release* GitHub Action then installs the locked dependencies, runs lint,
 type check, tests and the vulnerability audit, builds with Cython, runs the
-self-test, code-signs the exe (if a certificate is configured), packages
-`NDT-Inspector-2.4.0-win64.zip`, signs `latest.json` and publishes both to
-the releases repo. A tag with a suffix (`v2.4.0-rc1`) is published as a
+self-test, code-signs the exe (if a certificate is configured), builds and
+signs `NDT-Inspector-2.4.0-Setup.exe`, packages
+`NDT-Inspector-2.4.0-win64.zip`, signs `latest.json` and publishes all three
+to the releases repo. A tag with a suffix (`v2.4.0-rc1`) is published as a
 pre-release, which installed apps ignore.
 
 **How an update is applied**
 
-The app downloads the zip, checks its size and SHA-256 (both inside the
-signed manifest), and unpacks it under `%LOCALAPPDATA%\NDTInspector\updates`.
-A small script then waits for the app to exit, backs up the exe and
-`_internal` folder, copies the new build in, rolls back if anything fails,
-and starts the app again. The whole build is replaced every time, because
-compiled `.pyd` modules only work with the Python they were built with. Data
-in `%LOCALAPPDATA%\NDTInspector` (sessions, reviews, presets) is never touched.
-The script logs to `%LOCALAPPDATA%\NDTInspector\updates\update.log`.
+The app downloads the installer to `%LOCALAPPDATA%\NDTInspector\updates`
+and checks its size and SHA-256 (both inside the signed manifest). A small
+script then waits for the app to exit, backs up the exe and `_internal`
+folder, runs the installer silently into the app's own folder, restores the
+backup if it fails, and starts the app again. The whole build is replaced
+every time, because compiled `.pyd` modules only work with the Python they
+were built with. Data in `%LOCALAPPDATA%\NDTInspector` (sessions, reviews,
+presets) is never touched. The script logs to `update.log` and the installer
+to `setup.log`, both in that `updates` folder.
 
-Install the app in a short path, such as `C:\NDT Inspector` or a folder under
-Documents. Windows limits paths to 260 characters, and the bundle's deepest
-files sit about 110 characters below the app folder. A too-deep folder
-stops the app from starting at all.
+Copies older than 2.4 were unzipped by hand and do not know the installer:
+they read the zip from the same manifest and copy it over their folder as
+before. Their next update (2.4 → later) runs the installer into that same
+folder, after which they appear in *Settings → Apps* like a fresh install.
+
+Windows limits paths to 260 characters, and the bundle's deepest files sit
+about 110 characters below the app folder; the default install folder is
+well inside that. A hand-picked very deep folder stops the app from starting.
 
 **Signing key.** Manifests are signed with Ed25519. The public key is
 compiled into the app (`core/update_config.py`). The private key is the
@@ -136,7 +167,8 @@ copy will accept a new release.
 
 **Other sources.** Set `NDT_UPDATE_MANIFEST` to a URL or to a `latest.json`
 on a network share to use a different update source. Make that `latest.json`
-with `python release.py --sign --url-base ""` so the zip is found next to it.
+with `python release.py --sign --url-base ""` so the installer and zip are
+found next to it.
 Copies in a folder the user cannot write to (e.g. `Program Files`) are told
 to download the update manually instead.
 
@@ -175,11 +207,12 @@ come from one stylesheet, `assets/app.css`.
 | `ui_common.py` | Small UI building blocks (buttons, chips, bars, dialogs) |
 | `assets/app.css` | The stylesheet |
 | `export/` | Excel and PDF reports, A-scan SVGs |
-| `build_app.py` | Cython + PyInstaller build with self-test |
+| `build_app.py` | Cython + PyInstaller build with self-test, then the installer |
+| `installer/NDT Inspector.iss` | Inno Setup script for the per-user installer |
 | `core/updater.py` | Update check, signed manifest, download, swap |
 | `views/updates.py` | Update banner and install dialog |
 | `views/lifecycle.py` | Start/stop, single instance, access key |
-| `release.py` | Zip + signed `latest.json` for a release |
+| `release.py` | Installer + zip + signed `latest.json` for a release |
 | `version.py` | The app version (single source) |
 | `tools/` | Signing key and third-party notices generators |
 | `CHANGELOG.md` | What changed in each version |

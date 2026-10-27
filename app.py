@@ -11,7 +11,7 @@ import secrets
 import sys
 import webbrowser
 
-from nicegui import ui
+from nicegui import app, ui
 
 from services import sessions as session_service
 from ui_common import STYLESHEET
@@ -42,17 +42,22 @@ def create_page():
 def run():
     is_frozen = getattr(sys, 'frozen', False)
     open_browser = os.environ.get("NDT_NO_BROWSER") != "1"
+    # The packaged app opens in its own window; NDT_BROWSER=1 (or a PC
+    # without WebView2) uses the default browser instead. NDT_WINDOW=1
+    # tries the window when running from source.
+    window = ((is_frozen or os.environ.get("NDT_WINDOW") == "1")
+              and os.environ.get("NDT_BROWSER") != "1" and lifecycle.webview2_available())
 
     if is_frozen:
         # Started again while running (or while another copy is still
-        # starting): open the running copy instead of a second server.
+        # starting): show the running copy instead of a second server.
         if not lifecycle.acquire_single_instance():
             url = lifecycle.running_instance_url(wait_seconds=30)
         else:
             url = lifecycle.running_instance_url()
         if url:
-            log.info("Already running, opening it")
-            if open_browser:
+            log.info("Already running, showing it")
+            if not lifecycle.focus_window() and open_browser:
                 webbrowser.open(url)
             return
         # NDT_PORT pins the port (e.g. for a firewall rule); NDT_NO_BROWSER=1
@@ -75,8 +80,15 @@ def run():
     except Exception:
         log.exception("JSON session migration failed")
 
-    lifecycle.install(port, auto_stop=auto_stop, require_key=require_key,
-                      open_browser=open_browser)
+    start_url = lifecycle.install(port, auto_stop=auto_stop, require_key=require_key,
+                                  open_browser=open_browser and not window, window=window)
+    if window:
+        app.native.window_args.update(url=start_url, maximized=True, min_size=(640, 480))
+        app.native.settings["ALLOW_DOWNLOADS"] = True   # reports: Windows' Save dialog
+        # Diagnostics / screenshots: NDT_WINDOW_DEBUG_PORT=<port> opens the
+        # window to Chrome DevTools Protocol clients on this PC
+        if (debug_port := os.environ.get("NDT_WINDOW_DEBUG_PORT", "")).isdigit():
+            app.native.settings["REMOTE_DEBUGGING_PORT"] = int(debug_port)
 
     ui.run(
         root=create_page,   # serves every address; ui.sub_pages picks the screen
@@ -85,6 +97,8 @@ def run():
         port=port,
         reload=False,
         show=False,         # lifecycle opens the browser with the access key
+        native=window,
+        window_size=(1440, 900) if window else None,
         favicon="",
         storage_secret=secrets.token_hex(16),   # nothing persistent is stored
     )

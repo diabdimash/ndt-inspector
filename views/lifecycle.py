@@ -1,15 +1,17 @@
 """
 Starting, stopping and guarding the packaged app.
 
-The packaged app has no console window, so:
-  - it stops by itself once the last browser tab has been closed for a short
-    while (a page reload reconnects well within the grace period),
-  - the header has a Quit button,
-  - starting it while it is already running just opens the running copy
-    instead of starting a second server (a per-log-on mutex closes the race
-    between two quick double-clicks).
+The packaged app shows its screens in a window of its own (pywebview on
+Microsoft Edge WebView2); closing the window stops the app. Where WebView2
+is missing, or with NDT_BROWSER=1, it uses a browser tab instead and stops
+by itself once the last tab has been closed for a short while (a page
+reload reconnects well within the grace period). Either way:
+  - the sidebar has a Quit button,
+  - starting it while it is already running brings the running copy to the
+    front instead of starting a second server (a per-log-on mutex closes
+    the race between two quick double-clicks).
 
-The local server only answers this browser: requests must carry the
+The local server only answers the app's window or browser: requests must carry the
 per-launch access key (given to the browser once in the URL, then kept in
 an HttpOnly cookie) and a localhost Host header. Other users on a shared
 Windows server, and web pages trying to reach 127.0.0.1, are refused.
@@ -22,6 +24,7 @@ import logging
 import os
 import secrets
 import socket
+import sys
 import threading
 import time
 import urllib.request
@@ -47,6 +50,8 @@ STOP_AFTER_LAST_TAB = int(os.environ.get("NDT_IDLE_STOP_SECONDS") or 20)
 STOP_IF_NEVER_CONNECTED = 180
 
 _mutex_handle = None   # held for the life of the process
+_window = False        # the screens are in the app's own window, not a browser tab
+APP_MUTEX = "NDTInspectorRunning"   # = AppMutex in installer/NDT Inspector.iss
 
 
 def _instance_file() -> Path:
@@ -72,6 +77,8 @@ def acquire_single_instance() -> bool:
         kernel32.CloseHandle(ctypes.c_void_p(handle))
         return False
     _mutex_handle = handle
+    # Fixed name the installer checks (AppMutex), so it asks to quit the app
+    kernel32.CreateMutexW(None, False, APP_MUTEX)
     return True
 
 
@@ -93,6 +100,78 @@ def running_instance_url(wait_seconds: float = 0) -> str | None:
         if time.monotonic() >= deadline:
             return None
         time.sleep(0.5)
+
+
+def in_window() -> bool:
+    """True when the screens are in the app's own window (no browser)."""
+    return _window
+
+
+_WEBVIEW2_KEY = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+
+
+def webview2_available() -> bool:
+    """True if the Microsoft Edge WebView2 Runtime is installed (it comes
+    with Windows 11 and current Windows 10; the app window needs it)."""
+    if os.name != "nt":
+        return False
+    import winreg
+    places = ((winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\" + _WEBVIEW2_KEY),
+              (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\" + _WEBVIEW2_KEY),
+              (winreg.HKEY_CURRENT_USER, "SOFTWARE\\" + _WEBVIEW2_KEY))
+    for hive, path in places:
+        try:
+            with winreg.OpenKey(hive, path) as k:
+                if str(winreg.QueryValueEx(k, "pv")[0]) not in ("", "0.0.0.0"):  # noqa: S104 - a version, not an address
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def focus_window() -> bool:
+    """Bring the running copy's window to the front; False if it has none
+    (it runs in a browser tab). Windows lets a process the user just started
+    hand over the focus, which the running copy itself could not take."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    exe = os.path.basename(sys.executable).lower()
+
+    def image_name(pid: int) -> str:
+        handle = kernel32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(len(buf))
+            ok = kernel32.QueryFullProcessImageNameW(ctypes.c_void_p(handle), 0, buf, ctypes.byref(size))
+            return os.path.basename(buf.value).lower() if ok else ""
+        finally:
+            kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _each(hwnd, _):
+        if user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) \
+                and not user32.GetWindow(hwnd, 4):           # GW_OWNER: top-level only
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value != os.getpid() and image_name(pid.value) == exe:
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(_each, 0)
+    if not found:
+        return False
+    if user32.IsIconic(found[0]):
+        user32.ShowWindow(found[0], 9)                       # SW_RESTORE
+    user32.SetForegroundWindow(found[0])
+    return True
 
 
 def _hostname(host: str) -> str:
@@ -128,8 +207,15 @@ _FORBIDDEN_PAGE = (
 )
 
 
-def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
-    """Register the guard, ping route, instance file and idle watchdog."""
+def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool,
+            window: bool = False) -> str:
+    """Register the guard, ping route, instance file and idle watchdog.
+    Returns the address that opens the app (with the access key).
+
+    In a window (``window``) the app stops when the window closes, so there
+    is no idle watchdog: a laptop waking from sleep must find it running."""
+    global _window
+    _window = window
     connected = set()
     state = {"since": time.monotonic(), "ever": False}
     key = secrets.token_urlsafe(24) if require_key else None
@@ -176,15 +262,16 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
                 shutdown()
                 return
 
+    start_url = f"http://127.0.0.1:{port}/" + (f"?key={key}" if key else "")
+
     async def _open_browser_when_ready():
-        url = f"http://127.0.0.1:{port}/" + (f"?key={key}" if key else "")
         for _ in range(100):   # wait until the server accepts connections
             try:
                 with socket.create_connection(("127.0.0.1", port), timeout=0.2):
                     break
             except OSError:
                 await asyncio.sleep(0.1)
-        webbrowser.open(url)
+        webbrowser.open(start_url)
 
     def _startup():
         try:
@@ -193,7 +280,7 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
                 encoding="utf-8")
         except OSError as e:
             log.warning("Could not write instance file: %s", e)
-        if auto_stop:
+        if auto_stop and not window:
             background_tasks.create(_watchdog(), name="idle-stop")
         if open_browser:
             background_tasks.create(_open_browser_when_ready(), name="open-browser")
@@ -213,6 +300,7 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
 
     app.on_startup(_startup)
     app.on_shutdown(_shutdown)
+    return start_url
 
 
 # How long a stopping server may take before the process is ended anyway
@@ -221,6 +309,9 @@ FORCE_EXIT_AFTER = 10.0
 
 def _force_exit(reason: str) -> None:
     log.warning("%s, ending the process", reason)
+    import multiprocessing
+    for child in multiprocessing.active_children():   # the app window
+        child.terminate()
     from services.system import close_database
     close_database()
     logging.shutdown()
@@ -271,9 +362,11 @@ _STOPPED_PAGE_JS = (
 
 
 async def stop_app():
-    """Show a 'stopped' page in this tab, then shut the server down."""
-    ui.run_javascript(_STOPPED_PAGE_JS)
-    await asyncio.sleep(0.5)
+    """Shut the server down: the app window closes with it; a browser tab
+    shows a 'stopped' page first."""
+    if not _window:
+        ui.run_javascript(_STOPPED_PAGE_JS)
+        await asyncio.sleep(0.5)
     shutdown()
 
 

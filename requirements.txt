@@ -12,3 +12,6 @@ Pillow>=10.0.0
 
 # Verifying signed updates
 cryptography>=42.0
+
+# Standalone app window (Microsoft Edge WebView2)
+pywebview>=5.0

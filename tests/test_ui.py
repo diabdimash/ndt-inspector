@@ -83,6 +83,25 @@ async def _set(user, marker, value):
     return el
 
 
+# ── Navigation ───────────────────────────────────────────────────────────────
+
+def test_every_screen_keeps_the_sidebar_and_history_arrows():
+    """The app window has no browser buttons: every screen must offer
+    Back / Forward and a way to Sessions and Settings."""
+    import app
+    sid, file_id = _seed()
+
+    async def scenario():
+        async with user_simulation(root=app.create_page) as user:
+            for path in ("/", "/settings?tab=data", f"/session/{sid}", f"/session/{sid}/review",
+                         f"/session/{sid}/review?file={file_id}", f"/session/{sid}/upload",
+                         "/session/no-such-session"):
+                await user.open(path)
+                for mark in ("history-back", "history-forward", "nav-Sessions", "nav-Settings"):
+                    await user.should_see(marker=mark)
+    _run(scenario)
+
+
 # ── Sessions ─────────────────────────────────────────────────────────────────
 
 def test_empty_install_creates_first_session():

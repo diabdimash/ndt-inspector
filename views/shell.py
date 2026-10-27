@@ -1,7 +1,9 @@
 """The page frame: sidebar navigation and the routed screen area.
 
-Every screen has its own address (``/session/<id>/review`` …), so the
-browser's back and forward buttons and reloading a page all work.
+Every screen has its own address (``/session/<id>/review`` …), so back
+and forward work: the sidebar's arrows (the app window has no browser
+buttons), Alt+←/→ and the mouse's side buttons, or the browser's own.
+The sidebar stays on every screen; in a narrow window it shrinks to icons.
 """
 
 from nicegui import context, ui
@@ -11,16 +13,61 @@ from services import sessions as session_service
 from services import system
 from ui_common import button, div, initials, marker, span
 from version import __version__ as VERSION
-from views import review, session, sessions, settings, upload
+from views import lifecycle, review, session, sessions, settings, upload
 from views.lifecycle import quit_button
 from views.state import PageState
 from views.updates import check_now, update_banner
 
 
 def _nav_item(label: str, icon: str, active: bool, on_click):
-    with div("nav-item" + (" active" if active else "")).on("click", on_click).mark(marker("nav", label)):
+    with div("nav-item" + (" active" if active else "")).on("click", on_click).mark(marker("nav", label)) as item:
         ui.icon(icon)
         span(label, "nav-label")
+    item.props["title"] = label   # the only label when the sidebar shows icons only
+
+
+# Greys out an arrow with nowhere to go (Navigation API, Chromium 102+)
+_HISTORY_SYNC_JS = """
+(() => {
+  const nav = window.navigation;
+  const sync = () => document.querySelectorAll('.hist-btn').forEach(b =>
+    b.classList.toggle('off', !!nav && !(b.dataset.dir === 'back' ? nav.canGoBack : nav.canGoForward)));
+  if (nav && !window.__ndtHistory) {
+    window.__ndtHistory = true;
+    nav.addEventListener('currententrychange', () => setTimeout(sync, 0));
+  }
+  sync();
+})()
+"""
+
+# The app window has no browser shortcuts: Alt+Left/Right and the mouse's
+# back/forward buttons are handled here (a browser does it by itself)
+_WINDOW_KEYS_JS = """
+if (!window.__ndtKeys) {
+  window.__ndtKeys = true;
+  document.addEventListener('keydown', e => {
+    if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); history.back(); }
+    if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); history.forward(); }
+  });
+  document.addEventListener('mouseup', e => {
+    if (e.button === 3) { e.preventDefault(); history.back(); }
+    if (e.button === 4) { e.preventDefault(); history.forward(); }
+  });
+}
+"""
+
+
+def _history_buttons() -> None:
+    with div("hist"):
+        for direction, icon, tip in (("back", "arrow_back", "Back (Alt+←)"),
+                                     ("forward", "arrow_forward", "Forward (Alt+→)")):
+            b = button(icon=icon, kind="icon ghost", tooltip=tip).classes("hist-btn")
+            b.props["data-dir"] = direction
+            b.props["aria-label"] = direction.capitalize()
+            b.on("click", js_handler=f"() => history.{direction}()")
+            b.mark(marker("history", direction))
+    js = _HISTORY_SYNC_JS + (_WINDOW_KEYS_JS if lifecycle.in_window() else "")
+    ui.timer(0.3, lambda: ui.run_javascript(js), once=True)
 
 
 def _missing_session(state: PageState) -> None:
@@ -36,11 +83,6 @@ def build(state: PageState) -> None:
     @ui.refreshable
     def sidebar():
         path = current["path"]
-        with div("brand"):
-            div("brand-mark", text="N")
-            span("NDT Inspector", "brand-name")
-            span(f"v{VERSION}", "brand-ver")
-
         div("nav-section", text="Workspace")
         _nav_item("Sessions", "folder_open", path in ("", "/"), lambda: state.go("sessions"))
         _nav_item("Settings", "settings", path.startswith("/settings"), lambda: state.go("settings"))
@@ -53,15 +95,16 @@ def build(state: PageState) -> None:
                     ui.navigate.to(f"/session/{sid}")
                 active = path.startswith(f"/session/{row.id}")
                 with div("nav-item" + (" active" if active else "")).on("click", _open).mark(
-                        marker("recent", row.display_name)):
+                        marker("recent", row.display_name)) as item:
                     div("avatar-sq", text=(row.display_name[:1] or "S").upper())
                     span(row.display_name, "nav-label")
+                item.props["title"] = row.display_name
 
         user = system.current_user()
         with div("side-foot"):
             div("avatar", text=initials(user))
             span(user, "side-user")
-            button(icon="system_update", kind="icon ghost", tooltip="Check for updates",
+            button(icon="system_update", kind="icon ghost", tooltip=f"Check for updates (v{VERSION})",
                    on_click=lambda: check_now(state.banner))
             quit_button()
 
@@ -126,6 +169,10 @@ def build(state: PageState) -> None:
 
     with div("app"):
         with ui.element("nav").classes("sidebar").props('aria-label="Main"'):
+            with div("brand"):
+                div("brand-mark", text="N")
+                span("NDT Inspector", "brand-name")
+                _history_buttons()
             sidebar()
         with ui.element("main").classes("main"):
             state.banner = update_banner()

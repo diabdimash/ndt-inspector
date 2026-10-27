@@ -138,8 +138,8 @@ def show_install_dialog(info: updater.UpdateInfo):
             return
         timer.cancel()
         bar.value = 1
-        status.text = ("Ready. The app will close, update itself and reopen in a "
-                       "new browser tab (about a minute). Your sessions are kept.")
+        status.text = ("Ready. The app will close, update itself and open again "
+                       "(a minute or two). Your sessions are kept.")
 
         async def _install():
             install_btn.disable()
@@ -152,7 +152,7 @@ def show_install_dialog(info: updater.UpdateInfo):
                 status.classes("c-fail")
                 cancel_btn.enable()
                 return
-            status.text = "Updating… you can close this browser tab."
+            status.text = "Closing to update…"
             await asyncio.sleep(1.0)
             shutdown()
 

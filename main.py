@@ -70,6 +70,10 @@ def selftest() -> int:
     signed = updater.sign_manifest({"version": "0.0.1"}, priv)
     assert updater.verify_manifest(signed, pub)["version"] == "0.0.1"
 
+    # The app window: pywebview, its .NET bridge and the WebView2 assemblies
+    if os.name == "nt":
+        from webview.platforms import edgechromium  # noqa: F401  (import check)
+
     from version import __version__
     print(f"selftest OK: v{__version__}, {gf.size_str} grid, quality {fa.stats.quality_pct}%")
     return 0
