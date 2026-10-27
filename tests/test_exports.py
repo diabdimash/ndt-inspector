@@ -36,15 +36,17 @@ def test_excel_below_min_export_has_review_status(tmp_path):
     assert "Review" in flat
     assert flat.count("Real") == 1
     assert flat.count("Not reviewed") == 21
-    assert any(isinstance(v, str) and v.startswith("Confirmed real (counted valid)") for v in flat)
     # The summary stores figures as numbers (they sort, filter and add up)
     summary = wb["Summary"]
-    head = [c.value for c in summary[12]]
-    row = {h: c for h, c in zip(head, summary[13], strict=True)}
+    head = [c.value for c in summary[4]]
+    row = {h: c for h, c in zip(head, summary[5], strict=True)}
     assert row["< Threshold"].value == 21
-    assert abs(row["< Threshold %"].value - 0.14) < 1e-9 and row["< Threshold %"].number_format == "0.0%"
     assert row["Confirmed real"].value == 1
-    assert summary.freeze_panes == "C13" and summary.auto_filter.ref.startswith("A12:")
+    assert abs(row["Quality"].value - fa.stats.quality_pct / 100) < 1e-9 and row["Quality"].number_format == "0.0%"
+    assert summary.freeze_panes == "C5" and summary.auto_filter.ref.startswith("A4:")
+    assert summary.sheet_view.showGridLines is not False
+    text = " ".join(str(c.value) for r in summary.iter_rows() for c in r if c.value)
+    assert "Prepared by" not in text and "METHOD" not in text
 
 
 def test_pdf_title_with_markup_characters(tmp_path):

@@ -379,6 +379,8 @@ def _file_page(i: int, n: int, f: dict) -> list:
         ("Nominal wall", f"{f.get('nominal_in', 0):.3f} in", f"{f.get('nominal_mm', 0):.2f} mm"),
         ("Threshold", _num(f.get("minimum_mm_used"), 2, " mm") if f.get("minimum_mm_used") else "Not set", ""),
         ("Grid", f.get("grid_size", ""), "positions × angles"),
+        ("Min reading", _num(f.get("min_value"), 2, " mm"), "thinnest valid"),
+        ("Max reading", _num(f.get("max_value"), 2, " mm"), "thickest valid"),
         ("Quality", f"{f.get('quality_pct', 0):.1f} %", f"{f.get('valid_cells', 0):,} valid cells"),
         ("Status", status.upper(), ""),
     ])]

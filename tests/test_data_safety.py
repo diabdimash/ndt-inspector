@@ -149,7 +149,9 @@ def test_data_moves_from_roaming_profile_once(isolated_data_dir, monkeypatch):
     paths._moved.clear()
 
 
-def test_reports_state_version_method_and_fingerprint(tmp_path):
+def test_reports_state_version_author_and_fingerprint(tmp_path):
+    """The Excel data says who made it with which version and which file it
+    came from; the method and its limits are in the PDF record."""
     import openpyxl
 
     from export import export_to_excel, export_to_pdf
@@ -159,6 +161,5 @@ def test_reports_state_version_method_and_fingerprint(tmp_path):
     text = " ".join(str(c.value) for ws in wb.worksheets for row in ws.iter_rows()
                     for c in row if c.value)
     assert "NDT Inspector v" in text and "by alice" in text
-    assert "data quality, not a pipe-integrity verdict" in text
     assert "deadbeef" in text
     export_to_pdf(data, tmp_path / "r.pdf", session_name="S", generated_by="alice")

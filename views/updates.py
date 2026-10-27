@@ -103,8 +103,10 @@ def show_install_dialog(info: updater.UpdateInfo):
             dlg.open()
             return
 
+        # One click (the banner's) does it all: download, then install and restart
         size_mb = info.size / 1024 / 1024
-        status = div("dlg-text", text=f"Downloading {size_mb:.0f} MB…")
+        status = div("dlg-text", text=f"Downloading {size_mb:.0f} MB… When it is done the app closes, "
+                                      "updates itself and opens again (a minute or two). Your sessions are kept.")
         bar = ui.linear_progress(value=0, show_value=False).props("rounded size=8px color=primary")
         progress = {"done": 0}
         cancel = threading.Event()
@@ -118,12 +120,10 @@ def show_install_dialog(info: updater.UpdateInfo):
                 cancel.set()          # stops the download; it does not run on
                 dlg.close()           # in the background after the dialog closes
             cancel_btn = button("Cancel", _cancel, kind="ghost")
-            install_btn = button("Install & restart", kind="primary", icon="restart_alt")
-            install_btn.disable()
 
     dlg.open()
 
-    async def _download():
+    async def _download_and_install():
         def _progress(done, total):
             progress["done"] = done
         try:
@@ -138,25 +138,19 @@ def show_install_dialog(info: updater.UpdateInfo):
             return
         timer.cancel()
         bar.value = 1
-        status.text = ("Ready. The app will close, update itself and open again "
-                       "(a minute or two). Your sessions are kept.")
+        if cancel.is_set():
+            return
+        cancel_btn.disable()
+        try:
+            updater.install_and_restart(staged)
+        except Exception as e:
+            log.exception("Starting the update failed")
+            status.text = f"Could not start the update: {e}"
+            status.classes("c-fail")
+            cancel_btn.enable()
+            return
+        status.text = "Closing to update…"
+        await asyncio.sleep(1.0)
+        shutdown()
 
-        async def _install():
-            install_btn.disable()
-            cancel_btn.disable()
-            try:
-                updater.install_and_restart(staged)
-            except Exception as e:
-                log.exception("Starting the update failed")
-                status.text = f"Could not start the update: {e}"
-                status.classes("c-fail")
-                cancel_btn.enable()
-                return
-            status.text = "Closing to update…"
-            await asyncio.sleep(1.0)
-            shutdown()
-
-        install_btn.on_click(_install)
-        install_btn.enable()
-
-    background_tasks.create(_download(), name="update-download")
+    background_tasks.create(_download_and_install(), name="update-download")

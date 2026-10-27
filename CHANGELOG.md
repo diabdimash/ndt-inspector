@@ -3,6 +3,19 @@
 All notable changes to NDT Inspector. Versions follow MAJOR.MINOR.PATCH;
 the version in `version.py` and the release tag must match.
 
+## 2.5.1
+
+- Updating takes one click: Install & restart downloads the update, then
+  installs it and restarts (Cancel stops the download). Before, the dialog
+  asked a second time.
+- Excel report made lean: the session name, one line saying who made it
+  and when, and one row per file (no key figures, method or sign-off;
+  no separate % columns); each file's sheet is its settings and its cells.
+  Gridlines are back.
+- PDF report: each file's page shows its minimum and maximum valid reading.
+- The icon is a crisp 3 × 3 grid up to 48 px (title bar, taskbar, Start
+  menu, desktop), drawn on whole pixels so it stays sharp.
+
 ## 2.5.0
 
 - An app icon (a thickness map with one cell below the threshold) on the
