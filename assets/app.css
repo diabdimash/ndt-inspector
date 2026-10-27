@@ -555,3 +555,37 @@ img.cscan { display: block; height: 260px; width: 100%; max-width: none; image-r
 .filter-n { color: var(--faint); font-variant-numeric: tabular-nums; }
 .filter.on .filter-n { color: #d6d6d6; }
 .tbl.cells { min-width: 640px; }
+
+/* ── File inspector: header settings, composition, map, profile ── */
+.panel-settings { display: flex; flex-wrap: wrap; gap: 14px 20px; margin: 14px 0 0 42px; align-items: flex-end; }
+.ps-field { display: flex; flex-direction: column; gap: 4px; }
+.ps-label { font-size: 11px; color: var(--muted); font-weight: 500; }
+.ps-inputs { display: flex; gap: 6px; }
+.q-btn.btn.ascan-btn { max-width: 260px; border: 1px solid var(--border-strong); justify-content: flex-start; }
+.q-btn.btn.ascan-btn .q-btn__content { overflow: hidden; text-overflow: ellipsis; }
+.menu-form.wide { min-width: 460px; }
+.composition { margin: 14px 0 4px 42px; }
+.comp-bar { display: flex; height: 10px; border-radius: 3px; overflow: hidden; background: #eeeeee; }
+.comp-bar > div { height: 100%; }
+.comp-keys { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12px; }
+.comp-key { display: inline-flex; align-items: center; gap: 6px; }
+.comp-key i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.k-inf { background: #a15c07; }
+.overview { position: relative; margin-top: 4px; border: 1px solid var(--border); border-radius: 4px; overflow: hidden;
+  cursor: pointer; }
+.overview-img { display: block; width: 100%; height: 44px; image-rendering: pixelated; user-select: none; }
+.overview-window { position: absolute; top: 0; bottom: 0; border: 2px solid #1961ed; border-radius: 3px;
+  background: rgba(25, 97, 237, .12); pointer-events: none; }
+.map-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.tbl.areas { min-width: 640px; }
+.tbl.areas tbody tr { cursor: pointer; }
+.profile-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.angle-slider { width: 260px; }
+.angle-label { font-weight: 600; min-width: 90px; }
+.legend i.line-key-ctx { background: #d6d6d6; height: 3px; width: 12px; }
+/* The whole inspector scrolls (the header scrolls away on small screens);
+   the close bar and the tabs stay in view */
+.q-card.panel.wide { overflow-y: auto; }
+.q-card.panel.wide .panel-bar { position: sticky; top: 0; background: #fff; z-index: 3; }
+.q-card.panel.wide .tabs { position: sticky; top: 48px; background: #fff; z-index: 2; }
+.q-card.panel.wide .panel-body { flex: none; overflow: visible; }

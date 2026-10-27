@@ -153,7 +153,7 @@ def test_cscan_marks_cells_and_pools_long_joints():
     assert inspect.scale_limits(fa, "nominal", None) == pytest.approx((12.7 * 0.8, 12.7 * 1.1))
 
 
-def test_profile_and_histogram():
+def test_profile_along_the_joint_and_at_one_angle():
     from services import inspect
     sid = session_service.create("s", "MR-6")
     fa = _br(sid)
@@ -161,8 +161,50 @@ def test_profile_and_histogram():
     assert len(prof.positions) == 15 and prof.numeric_positions
     assert min(v for v in prof.mins if v is not None) == pytest.approx(12.63, abs=0.01)
     assert inspect.profile(fa, max_points=5).positions == [0.0, 18.0, 36.0, 54.0, 72.0]
-    hist = inspect.histogram(fa, bins=10)
-    assert len(hist.edges) == 11 and sum(hist.counts) == 150 - 15
+    one = inspect.profile(fa, column=2)                   # angle 12.0
+    grid = fa.grid_file.grid_data
+    for r, v in enumerate(one.mins):
+        cell = grid[r][2]
+        assert v == (cell if isinstance(cell, float) and 0 < cell <= 12.7 * 1.2 else None)
+    assert one.mins == one.means
+
+
+def test_thin_areas_group_touching_cells():
+    from services import inspect
+    sid = session_service.create("s", "MR-6")
+    fa = _br(sid)
+    areas = inspect.thin_areas(fa)
+    assert sum(a.cells for a in areas) == 22
+    assert areas == sorted(areas, key=lambda a: (a.min_value, -a.cells))
+    worst = areas[0]
+    assert fa.grid_file.grid_data[worst.min_row][worst.min_col] == worst.min_value
+    assert worst.first_row <= worst.min_row <= worst.last_row
+    file_service.set_minimum([fa], 0)
+    assert inspect.thin_areas(fa) == []
+
+
+def test_thin_areas_wrap_round_the_joint():
+    from services import inspect
+    sid = session_service.create("s", "MR-6")
+    rows = ["mm," + ",".join(str(a) for a in range(0, 360, 90))]
+    rows += ["0,10,25,25,10", "1,25,25,25,25"]           # 0° and 270° touch across the seam
+    fa = file_service.add_preview(sid, file_service.preview_upload(
+        "Ring_MT.csv", "\n".join(rows).encode()), "MR-6", preset_service.load())
+    file_service.set_minimum([fa], 20)
+    (area,) = inspect.thin_areas(fa)
+    assert area.cells == 2 and (area.first_col, area.last_col) == (0, 3)
+
+
+def test_close_up_window_keeps_the_overview_colours():
+    from services import inspect
+    sid = session_service.create("s", "MR-6")
+    fa = _br(sid)
+    over = inspect.cscan(fa, max_width=900)
+    close = inspect.cscan(fa, max_width=None, rows=(5, 10), limits=(over.lo, over.hi))
+    assert (close.width, close.first_row, close.last_row, close.rows) == (5, 5, 10, 15)
+    assert (close.lo, close.hi) == (over.lo, over.hi)
+    cell = inspect.cell_at(fa, 0, 0, 1, first_row=5)
+    assert cell["row_idx"] == 5
 
 
 def test_png_writer_checks_its_input():
@@ -314,10 +356,9 @@ def test_charts_draw_reference_lines():
     fa = _br(sid)
     svg = charts.profile_svg(inspect.profile(fa), fa.nominal_mm, fa.minimum_mm)
     assert "Nominal 12.70" in svg and "Threshold 12.65" in svg and "#d92d20" in svg
-    svg = charts.histogram_svg(inspect.histogram(fa), fa.nominal_mm, fa.minimum_mm)
-    assert svg.count("<rect") >= 3 and "Threshold 12.65" in svg
-    empty = charts.histogram_svg(inspect.Histogram([], []), 1, 0)
-    assert "No readings" in empty
+    one = charts.profile_svg(inspect.profile(fa, column=2), fa.nominal_mm, fa.minimum_mm,
+                             context=inspect.profile(fa))
+    assert "#d6d6d6" in one                                # the thinnest-around line behind
     assert "No readings" in charts.profile_svg(inspect.Profile([1.0], [None], [None]), 1, 0)
 
 
@@ -336,8 +377,9 @@ def test_screens_use_services_not_the_database():
 
 
 def test_only_data_driven_inline_styles_remain():
-    """Looks live in assets/app.css; inline styles are only bar widths."""
+    """Looks live in assets/app.css; inline styles are only data: bar widths
+    and the position of the map window."""
     import re
     calls = [(p.name, m.group(1).strip()) for p in _screen_sources()
              for m in re.finditer(r"\.style\(([^)]*)\)", p.read_text(encoding="utf-8"))]
-    assert calls and all(arg.startswith('f"width:') for _, arg in calls), calls
+    assert calls and all(arg.startswith(('f"width:', 'f"left:')) for _, arg in calls), calls
