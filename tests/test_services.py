@@ -349,17 +349,26 @@ def test_waveform_cursors_and_script(tmp_path):
     assert "svg-abc" in waveform.READ_CURSORS_JS.format(uid="abc")
 
 
-def test_charts_draw_reference_lines():
+def test_profile_chart_hover_data_and_morph():
     from services import inspect
     from views import charts
     sid = session_service.create("s", "MR-6")
     fa = _br(sid)
-    svg = charts.profile_svg(inspect.profile(fa), fa.nominal_mm, fa.minimum_mm)
-    assert "Nominal 12.70" in svg and "Threshold 12.65" in svg and "#d92d20" in svg
-    one = charts.profile_svg(inspect.profile(fa, column=2), fa.nominal_mm, fa.minimum_mm,
-                             context=inspect.profile(fa))
-    assert "#d6d6d6" in one                                # the thinnest-around line behind
-    assert "No readings" in charts.profile_svg(inspect.Profile([1.0], [None], [None]), 1, 0)
+    allp = inspect.profile(fa)
+    yr = charts.y_range(allp, fa.nominal_mm, fa.minimum_mm)
+    cols = fa.grid_file.col_labels
+    data = charts.series(allp, fa.minimum_mm, yr, None, cols, fa.nominal_mm)
+    svg = charts.profile_svg("u1", allp, fa.nominal_mm, fa.minimum_mm, yr, data)
+    assert "Nominal 12.70" in svg and "Threshold 12.65" in svg and 'id="pc1-u1"' in svg
+    assert data["low"].count("<circle") >= 1 and not data["single"]
+    worst = min((p for p in data["pts"] if p[3] is not None), key=lambda p: p[3])
+    assert worst[3] == pytest.approx(12.63, abs=0.01) and worst[4] in cols and worst[6] is not None
+    one = charts.series(inspect.profile(fa, column=2), fa.minimum_mm, yr, allp, cols, fa.nominal_mm)
+    assert one["single"] and one["main"].count("L") == data["main"].count("L")   # same points: morphs
+    js = charts.profile_js("u1", one)
+    assert 'getElementById("pc-"+U)' in js and '"single": true' in js
+    assert "No readings" in charts.profile_svg("u2", inspect.Profile([1.0], [None], [None]), 1, 0, (0, 1),
+                                               {"main": "", "second": "", "low": "", "pts": [], "single": False})
 
 
 # ── Layering and styling rules ───────────────────────────────────────────────
@@ -382,4 +391,4 @@ def test_only_data_driven_inline_styles_remain():
     import re
     calls = [(p.name, m.group(1).strip()) for p in _screen_sources()
              for m in re.finditer(r"\.style\(([^)]*)\)", p.read_text(encoding="utf-8"))]
-    assert calls and all(arg.startswith(('f"width:', 'f"left:')) for _, arg in calls), calls
+    assert calls and all(arg.startswith(('f"width:', 'f"left:', 'f"--')) for _, arg in calls), calls

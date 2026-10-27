@@ -287,22 +287,21 @@ def test_file_panel_tabs_and_settings():
             user.find(marker="open-Joint12_BR.csv").click()
             await user.should_see("Thin areas", retries=50)          # Map tab, once loaded
             await user.should_see("Review 22 cells")
-            await user.should_see("thinnest reading, mm")
-            await user.should_see("Below threshold")               # composition in the header
+            await user.should_see("Thinnest reading")
+            await user.should_see("What the cells are")             # composition in the header
             await user.should_see("Move over the map to read a cell")
-            user.find(marker="cscan").trigger("click", {"x": 0.5, "y": 0.05})
-            await user.should_see("Position")
-            await _click(user, "area-0")                            # focus the thinnest area
-            user.find(marker="overview").trigger("click", {"x": 0.9})
-            await _click(user, "map-prev")
-            await _click(user, "window-100")
-            await _click(user, "scale-data")
-            await _click(user, "tab-profile")
-            await user.should_see("Wall along the joint")
-            await _click(user, "profile-one")
-            await user.should_see("Angle ")
+            user.find(marker="cscan").trigger("click", {"r": 0, "a": 2})
+            await user.should_see("Position 0.0 mm")
+            await user.should_see("Profile at this angle")
+            await _click(user, "area-0")                            # outline the thinnest area
+            await _click(user, "zoom-in")
+            await _click(user, "zoom-out")
+            user.find(marker="cscan").trigger("click", {"r": 0, "a": 2})
+            user.find(kind=ui.button, content="Profile at this angle").click()
+            await user.should_see("Angle 12.0°")                   # that angle on the Profile tab
             await _click(user, "angle-next")
             await _click(user, "profile-all")
+            await user.should_see("Hover the chart")
             await _click(user, "tab-cells")
             await user.should_see("Below threshold")
             await _click(user, "filter-empty")

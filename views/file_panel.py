@@ -1,16 +1,18 @@
 """File inspector: a wide panel from the right about one grid.
 
-The header carries the file's settings (pipe type, nominal, threshold,
-A-scan file), its scores and what its cells are. Three tabs below:
-Map lists the thin areas and shows any part of the joint close up, Profile
-follows the wall along the joint (all angles or one at a time), Cells lists
-every problem cell with its review.
+The header lists the file's fields (pipe type, nominal, threshold, A-scan
+file …) next to a summary of its scores and what its cells are. Three tabs
+below: Map shows every cell of the joint unrolled flat (rows along the
+joint, columns around it) with the thin areas listed above it; Profile
+follows the wall along the joint, for all angles or one at a time; Cells
+lists every problem cell with its review.
 """
 
 import asyncio
 import base64
 import html
 import logging
+import uuid
 
 from nicegui import background_tasks, ui
 
@@ -44,7 +46,7 @@ log = logging.getLogger(__name__)
 
 PAGE_SIZE = 50
 _TABS = [("map", "Map"), ("profile", "Profile"), ("cells", "Cells")]
-_WINDOWS = [(100, "100"), (200, "200"), (500, "500"), (0, "All")]   # positions in the close-up
+_CELL_SIZES = [4, 7, 10, 14, 20]          # map zoom: pixels per cell
 _FILTERS = [("below", "Below threshold"), ("all", "All problems"), ("empty", "Empty / zero"),
             ("negative", "Negative"), ("above", "Above 120% of nominal"), ("infinite", "Infinite (≥ 1000)")]
 _KIND_BADGE = {inspect_service.LOW: "fail", inspect_service.REAL: "info", inspect_service.SCALE0: "good",
@@ -63,6 +65,14 @@ def _png_url(png: bytes) -> str:
 
 def _num(label: str) -> bool:
     return label.replace(".", "", 1).replace("-", "", 1).isdigit()
+
+
+def _every(count: int, cell_px: int, min_gap_px: int) -> int:
+    """Label every n-th cell so labels are at least ``min_gap_px`` apart."""
+    for n in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000):
+        if n * cell_px >= min_gap_px or n >= count:
+            return n
+    return count
 
 
 def pager(page: dict, total: int, refresh, page_size: int = PAGE_SIZE) -> None:
@@ -96,17 +106,17 @@ async def open_file_panel(state: PageState, fa: FileAnalysis, on_close=None) -> 
 class FilePanel:
     def __init__(self, state: PageState, fa: FileAnalysis, on_close):
         self.state, self.fa, self.on_close = state, fa, on_close
+        self.uid = uuid.uuid4().hex[:8]
         self.tab = "map"
-        self.scale = "nominal"
         self.loaded = False
         self.failed: str | None = None
-        self.overview: inspect_service.CScan | None = None
-        self.close: inspect_service.CScan | None = None
+        self.full: inspect_service.CScan | None = None   # every cell, one pixel each
         self.areas: list[inspect_service.ThinArea] = []
         self.area: int | None = None          # selected thin area
-        self.win_rows = 200                    # positions in the close-up (0 = all)
-        self.win_start = 0
+        self.cell_px = 10
+        self._centre: list | None = None      # view centre to keep after a zoom
         self.prof_all: inspect_service.Profile | None = None
+        self.yr: tuple[float, float] = (0.0, 1.0)
         self.angle: int | None = None          # profile of one angle (column), or all
         self.reviews: dict = {}
         self.hover: dict | None = None
@@ -139,48 +149,28 @@ class FilePanel:
         if self.on_close:
             self.on_close()
 
-    @property
-    def n_rows(self) -> int:
-        return self.overview.rows if self.overview else 0
-
-    def _window(self) -> tuple[int, int]:
-        size = self.win_rows if self.win_rows and self.win_rows < self.n_rows else self.n_rows
-        start = max(0, min(self.win_start, self.n_rows - size))
-        return start, start + size
-
     def _compute(self):
         fa = self.fa
         stats = file_service.compute_stats(fa, detailed=True)
         if stats is None:
             raise ValueError("Could not load the grid")
         fa.stats = stats
-        overview = inspect_service.cscan(fa, self.scale, max_width=900)
-        areas = inspect_service.thin_areas(fa)
-        return review_service.reviews_for(fa), overview, areas, inspect_service.profile(fa)
+        full = inspect_service.cscan(fa, max_width=None)
+        return (review_service.reviews_for(fa), full, inspect_service.thin_areas(fa),
+                inspect_service.profile(fa))
 
     async def load(self) -> None:
         try:
-            self.reviews, self.overview, self.areas, self.prof_all = await asyncio.to_thread(self._compute)
-            if self.areas and self.area is None:
-                self._focus_area(0, compute=False)
-            self.close = await asyncio.to_thread(self._close_up)
+            self.reviews, self.full, self.areas, self.prof_all = await asyncio.to_thread(self._compute)
+            if self.prof_all:
+                self.yr = charts.y_range(self.prof_all, self.fa.nominal_mm, self.fa.minimum_mm)
+            self.area = 0 if self.areas else None
             self.failed = None
         except Exception as ex:
             log.exception("Opening %s failed", self.fa.filename)
             self.failed = str(ex)
         self.loaded = True
         self._redraw()
-
-    def _close_up(self) -> inspect_service.CScan | None:
-        if not self.overview:
-            return None
-        return inspect_service.cscan(self.fa, max_width=None, rows=self._window(),
-                                     limits=(self.overview.lo, self.overview.hi))
-
-    async def _refresh_close_up(self) -> None:
-        self.close = await asyncio.to_thread(self._close_up)
-        self.hover = None
-        self.body.refresh()
 
     def _redraw(self) -> None:
         if self.dlg is not None and not self.dlg.is_deleted:
@@ -195,7 +185,7 @@ class FilePanel:
             self.dlg.close()
         self.state.go("review")
 
-    # ── Header: settings, scores, composition ───────────────────────
+    # ── Header: fields and summary ──────────────────────────────────
     @ui.refreshable_method
     def head(self) -> None:
         fa, s = self.fa, self.fa.stats
@@ -207,7 +197,7 @@ class FilePanel:
                 button(f"Review {s.below_minimum} cell{'s' if s.below_minimum != 1 else ''}",
                        lambda: self._review(), kind="primary", icon="monitor_heart")
         status = s.status if s else "fail"
-        with div("panel-head"):
+        with div("rec-head"):
             with div("panel-title"):
                 with div("panel-ic", status):
                     ui.icon("description")
@@ -217,47 +207,45 @@ class FilePanel:
                     with div("inline-loading"):
                         div("spinner")
                         span("Re-scoring…")
-            sha = f" · SHA-256 {fa.file_sha256[:12]}…" if fa.file_sha256 else ""
-            div("panel-sub", text=f"{fa.size_str} grid · {fa.manufacturer}{sha}")
-            self._settings_row()
-            if s:
-                with div("hero", "panel-metrics"):
-                    thinnest = min((v for v in (self.prof_all.mins if self.prof_all else []) if v is not None),
-                                   default=None)
-                    for value, label, cls in [
-                        (f"{s.quality_pct:.1f}%", "quality", f"c-{s.status}"),
-                        (f"{s.valid_cells:,}", f"valid of {s.total_cells:,} cells", ""),
-                        (f"{s.below_minimum:,}", "below threshold, open", "c-fail" if s.below_minimum else ""),
-                        (f"{s.below_min_real:,}", "confirmed real", ""),
-                        (f"{thinnest:.2f}" if thinnest is not None else "—", "thinnest reading, mm", ""),
-                    ]:
-                        with div():
-                            div("hero-num", cls, text=value)
-                            div("hero-lbl", text=label)
-                self._composition()
+            with div("rec-grid"):
+                self._fields()
+                self._summary()
 
-    def _settings_row(self) -> None:
+    def _field_row(self, icon: str, label: str):
+        row = div("rec-field")
+        with row:
+            with div("rec-key"):
+                ui.icon(icon)
+                span(label)
+        return row
+
+    def _fields(self) -> None:
         fa, state = self.fa, self.state
-        with div("panel-settings"):
-            with div("ps-field"):
-                span("Pipe type", "ps-label")
-                with div("ps-inputs"):
-                    pt = field(ui.select(preset_service.get_pipe_types(), value=fa.pipe_type), "w-md")
-                    jts = preset_service.get_joint_types(fa.pipe_type)
-                    jt = field(ui.select(jts, value=fa.joint_type if fa.joint_type in jts else jts[0]), "w-sm")
-                    jt.set_visibility(len(jts) > 1)
-            with div("ps-field"):
-                span(f"Nominal · {fa.nominal_mm:.2f} mm", "ps-label")
+        with div("rec-fields"):
+            with self._field_row("category", "Pipe type"), div("rec-val"):
+                pt = field(ui.select(preset_service.get_pipe_types(), value=fa.pipe_type), "inline", "w-md")
+                jts = preset_service.get_joint_types(fa.pipe_type)
+                jt = field(ui.select(jts, value=fa.joint_type if fa.joint_type in jts else jts[0]),
+                           "inline", "w-sm")
+                jt.set_visibility(len(jts) > 1)
+            with self._field_row("straighten", "Nominal wall"), div("rec-val"):
                 nom = field(ui.number(value=round(fa.nominal_in, 4), step=0.001, min=0, format="%.3f"),
-                            "w-sm", "num-right").props("suffix=in").mark("panel-nom")
-            with div("ps-field"):
-                span("Threshold", "ps-label")
+                            "inline", "w-sm").props("suffix=in").mark("panel-nom")
+                span(f"{fa.nominal_mm:.2f} mm", "faint")
+            with self._field_row("vertical_align_bottom", "Threshold"), div("rec-val"):
                 mn = field(ui.number(value=fa.minimum_mm if fa.minimum_mm > 0 else None,
-                                     placeholder="—", step=0.1, min=0), "w-sm", "num-right").props(
+                                     placeholder="Not set", step=0.1, min=0), "inline", "w-sm").props(
                     "suffix=mm").mark("panel-min")
-            with div("ps-field"):
-                span("A-scan file", "ps-label")
+            with self._field_row("graphic_eq", "A-scan file"), div("rec-val"):
                 _ascan_button(fa)
+            with self._field_row("grid_on", "Grid"), div("rec-val"):
+                total = f" · {fa.stats.total_cells:,} cells" if fa.stats else ""
+                span(f"{fa.size_str} positions × angles{total}")
+            with self._field_row("precision_manufacturing", "Model"), div("rec-val"):
+                span(fa.manufacturer or "—")
+            if fa.file_sha256:
+                with self._field_row("fingerprint", "SHA-256"), div("rec-val"):
+                    span(f"{fa.file_sha256[:16]}…", "mono").tooltip(fa.file_sha256)
         self.inputs.update(pt=pt, jt=jt, nom=nom, min=mn)
 
         def _preset_nominal():
@@ -283,6 +271,32 @@ class FilePanel:
             inp.on("blur", lambda _: self.recalc())
             inp.on("keydown.enter", lambda _: self.recalc())
 
+    def _summary(self) -> None:
+        s = self.fa.stats
+        with div("rec-summary"):
+            if not s:
+                loading("Scoring…")
+                return
+            with div("sum-top"):
+                div("sum-num", f"c-{s.status}", text=f"{s.quality_pct:.1f}%")
+                with div():
+                    div("sum-label", text="Quality")
+                    div("faint", text="valid cells ÷ all cells")
+            thinnest = min((v for v in (self.prof_all.mins if self.prof_all else []) if v is not None),
+                           default=None)
+            for label, value, cls in [
+                ("Valid cells", f"{s.valid_cells:,} of {s.total_cells:,}", ""),
+                ("Below threshold", f"{s.below_minimum:,} open · {s.below_min_real:,} real",
+                 "c-fail" if s.below_minimum else ""),
+                ("Thinnest reading", f"{thinnest:.2f} mm" + (f" · {thinnest / self.fa.nominal_mm * 100:.0f}%"
+                                                              if self.fa.nominal_mm > 0 else "")
+                 if thinnest is not None else "—", ""),
+            ]:
+                with div("sum-row"):
+                    span(label, "muted")
+                    span(value, "num", cls)
+            self._composition()
+
     def _composition(self) -> None:
         s = self.fa.stats
         if not s or not s.total_cells:
@@ -292,22 +306,23 @@ class FilePanel:
                  ("k-real", "Real < threshold", s.below_min_real),
                  ("k-empty", "Empty / zero", s.empty_or_zero),
                  ("k-neg", "Negative", s.negative_values),
-                 ("k-high", "Above 120% nominal", s.above_threshold - above_inf),
-                 ("k-inf", "Infinite (≥ 1000)", above_inf),
+                 ("k-high", "Above 120%", s.above_threshold - above_inf),
+                 ("k-inf", "Infinite", above_inf),
                  ("k-min", "Below threshold", s.below_minimum)]
         with div("composition"):
+            div("sum-label", text="What the cells are")
             with div("comp-bar").props(f'role="img" aria-label="What the {s.total_cells:,} cells are"'):
-                for cls, _label, n in parts:
+                for cls, label, n in parts:
                     if n:
-                        ui.element("div").classes(cls).style(f"width:{n / s.total_cells * 100:.3f}%")
+                        ui.element("div").classes(cls).style(f"width:{n / s.total_cells * 100:.3f}%") \
+                            .tooltip(f"{label}: {n:,} ({_pct(n, s.total_cells)})")
             with div("comp-keys"):
                 for cls, label, n in parts:
-                    if n or cls == "k-valid":
+                    if n:
                         with div("comp-key"):
                             ui.element("i").classes(cls)
                             span(label, "muted")
-                            span(f"{n:,}", "num", "text-weight-medium")
-                            span(_pct(n, s.total_cells), "faint")
+                            span(_pct(n, s.total_cells), "num")
 
     # ── Tabs ────────────────────────────────────────────────────────
     @ui.refreshable_method
@@ -330,7 +345,7 @@ class FilePanel:
 
     @ui.refreshable_method
     def body(self) -> None:
-        with div("panel-body", "fade-in"):
+        with div("panel-body", "tab-in"):
             if not self.loaded:
                 loading("Reading the grid", f"{self.fa.size_str} cells")
                 div("skeleton", "block")
@@ -343,57 +358,43 @@ class FilePanel:
                 return
             {"map": self._map_tab, "profile": self._profile_tab, "cells": self._cells_tab}[self.tab]()
 
-    # ── Map: thin areas, overview and close-up ──────────────────────
-    def _focus_area(self, i: int, compute: bool = True):
-        a = self.areas[i]
+    # ── Map: every cell, the joint unrolled flat ────────────────────
+    def _select_area(self, i: int) -> None:
         self.area = i
-        size = self.win_rows or self.n_rows
-        span_rows = a.last_row - a.first_row + 1
-        if self.win_rows and span_rows * 1.5 > self.win_rows:   # fit the whole area
-            self.win_rows = next((w for w, _ in _WINDOWS if w and w >= span_rows * 1.5), 0)
-            size = self.win_rows or self.n_rows
-        self.win_start = max(0, (a.first_row + a.last_row) // 2 - size // 2)
-        if compute:
-            return self._refresh_close_up()
-        return None
+        self.body.refresh()
 
-    async def _move(self, step: float) -> None:
-        size = self._window()[1] - self._window()[0]
-        self.win_start = max(0, min(self.win_start + round(size * step), self.n_rows - size))
-        self.area = None
-        await self._refresh_close_up()
+    def _area_profile(self, i: int) -> None:
+        self.area = i
+        self.angle = self.areas[i].min_col
+        self.tab = "profile"
+        self.tabs.refresh()
+        self.body.refresh()
 
-    async def _jump(self, e) -> None:
-        """Click on the overview strip: centre the close-up there."""
-        if not isinstance(e.args, dict):
+    async def _zoom(self, step: int) -> None:
+        i = _CELL_SIZES.index(self.cell_px) if self.cell_px in _CELL_SIZES else 2
+        new = _CELL_SIZES[max(0, min(len(_CELL_SIZES) - 1, i + step))]
+        if new == self.cell_px:
             return
-        size = self._window()[1] - self._window()[0]
-        centre = int(e.args.get("x", 0) * self.n_rows)
-        self.win_start = max(0, min(centre - size // 2, self.n_rows - size))
-        self.area = None
-        await self._refresh_close_up()
-
-    async def _size(self, rows: int) -> None:
-        start, end = self._window()
-        centre = (start + end) // 2
-        self.win_rows = rows
-        size = rows if rows and rows < self.n_rows else self.n_rows
-        self.win_start = max(0, centre - size // 2)
-        await self._refresh_close_up()
-
-    async def _rescale(self, scale: str) -> None:
-        self.scale = scale
-        self.overview = await asyncio.to_thread(inspect_service.cscan, self.fa, scale, 900)
-        await self._refresh_close_up()
+        try:   # keep the centre of the view where it is
+            centre = await ui.run_javascript(
+                f'(() => {{const m = document.getElementById("map-{self.uid}"); if (!m) return null;'
+                f'return [(m.scrollLeft + m.clientWidth / 2) / m.scrollWidth,'
+                f' (m.scrollTop + m.clientHeight / 2) / m.scrollHeight];}})()', timeout=2)
+        except Exception:
+            centre = None
+        self.cell_px = new
+        self._centre = centre
+        self.body.refresh()
 
     def _map_tab(self) -> None:
-        fa, ov = self.fa, self.overview
-        if ov is None:
+        fa, full = self.fa, self.full
+        if full is None:
             div("muted", text="No grid to draw.")
             return
-        # Thin areas: what an inspector looks for first
         with ui.element("section"):
-            div("section-title", text="Thin areas")
+            with div("section-title"):
+                span("Thin areas")
+                span("touching cells below the threshold, thinnest first", "faint", "text-weight-regular")
             if fa.minimum_mm <= 0:
                 div("muted", text="Set a threshold above to find the areas below it.")
             elif not self.areas:
@@ -403,48 +404,29 @@ class FilePanel:
             else:
                 self._areas_table()
 
-        start, end = self._window()
         with ui.element("section"):
             with div("section-title"):
                 span("Map")
+                span("the joint unrolled flat · each square is one cell", "faint", "text-weight-regular")
                 div("spacer")
-                with div("cscan-legend"):
-                    span(f"{ov.lo:.2f}", "num")
-                    ui.html('<span class="cscan-scale"></span>')
-                    span(f"{ov.hi:.2f} mm", "num")
-                    for cls, label in (("low", "Below threshold"), ("real", "Confirmed real"),
-                                       ("empty", "Empty"), ("invalid", "Invalid")):
-                        with ui.element("span").classes("key"):
-                            ui.element("i").classes(f"cs-{cls}")
-                            span(label)
-            # The whole joint, with the close-up window marked; click to move there
-            with div("overview"):
-                strip = ui.element("img").classes("overview-img").props(
-                    f'src="{_png_url(ov.png)}" alt="Whole joint" draggable=false')
-                strip.on("click", self._jump, js_handler=(
-                    "(e) => emit({x: e.offsetX / e.target.clientWidth})")).mark("overview")
-                ui.element("div").classes("overview-window").style(
-                    f"left:{start / ov.rows * 100:.3f}%;width:{max((end - start) / ov.rows * 100, 0.6):.3f}%")
-            with div("map-tools"):
-                button(icon="chevron_left", kind="icon ghost", on_click=lambda: self._move(-0.5),
-                       tooltip="Back along the joint").mark("map-prev")
-                button(icon="chevron_right", kind="icon ghost", on_click=lambda: self._move(0.5),
-                       tooltip="On along the joint").mark("map-next")
-                rl = ov.row_labels or [str(i) for i in range(ov.rows)]
-                span(f"Positions {rl[start]} – {rl[end - 1]}" + (" mm" if _num(rl[start]) else ""),
-                     "text-weight-medium")
-                span(f"{end - start:,} of {ov.rows:,}", "muted")
-                div("spacer")
-                span("Show", "tb-label")
-                with div("seg"):
-                    for rows, label in _WINDOWS:
-                        b = button(label, lambda r=rows: self._size(r), kind="ghost")
-                        b.classes("seg-on" if self.win_rows == rows else "").mark(f"window-{label}")
-                with div("seg"):
-                    for key, label in (("nominal", "Around nominal"), ("data", "Stretch to readings")):
-                        b = button(label, lambda k=key: self._rescale(k), kind="ghost")
-                        b.classes("seg-on" if self.scale == key else "").mark(f"scale-{key}")
-            self._close_up_view()
+                with div("map-zoom"):
+                    button(icon="remove", kind="icon ghost", on_click=lambda: self._zoom(-1),
+                           tooltip="Smaller cells").mark("zoom-out")
+                    span(f"{self.cell_px} px", "num", "faint")
+                    button(icon="add", kind="icon ghost", on_click=lambda: self._zoom(1),
+                           tooltip="Bigger cells").mark("zoom-in")
+            with div("map-legend"):
+                span("Thickness", "muted")
+                span(f"{full.lo:.1f}", "num")
+                ui.html('<span class="cscan-scale"></span>')
+                span(f"{full.hi:.1f} mm", "num")
+                span("thin → thick", "faint")
+                for cls, label in (("low", "Below threshold"), ("real", "Confirmed real"),
+                                   ("empty", "No reading"), ("invalid", "Invalid")):
+                    with ui.element("span").classes("key"):
+                        ui.element("i").classes(f"cs-{cls}")
+                        span(label)
+            self._map_view()
             self.readout()
 
     def _areas_table(self) -> None:
@@ -458,7 +440,7 @@ class FilePanel:
             with ui.element("tbody"):
                 for i, a in enumerate(self.areas[:12]):
                     with ui.element("tr").classes("picked" if self.area == i else "").on(
-                            "click", lambda i=i: self._focus_area(i)).mark(f"area-{i}"):
+                            "click", lambda i=i: self._select_area(i)).mark(f"area-{i}"):
                         for text, cls in [(str(i + 1), "w-idx"),
                                           (f"{a.from_pos} – {a.to_pos}", ""),
                                           (f"{a.from_angle} – {a.to_angle}", ""),
@@ -469,49 +451,78 @@ class FilePanel:
                                 span(text)
                         with ui.element("td"):
                             span(f"{a.real} real" if a.real else "—", "muted")
-                        with ui.element("td").classes("r"):
+                        with ui.element("td").classes("r"), div("row-actions"):
+                            span("Profile", "link").on("click.stop", lambda i=i: self._area_profile(i)).mark(
+                                f"area-profile-{i}")
                             span("Review thinnest", "link").on(
                                 "click.stop", lambda a=a: self._review((a.min_row, a.min_col)))
         if len(self.areas) > 12:
             div("muted", "small-note", text=f"Showing the 12 thinnest of {len(self.areas)} areas; "
                                             "the Cells tab lists every cell.")
 
-    def _close_up_view(self) -> None:
-        cs = self.close
+    def _map_view(self) -> None:
+        cs, px, uid = self.full, self.cell_px, self.uid
         if cs is None:
             return
-        cols = cs.col_labels or [str(i) for i in range(cs.cols)]
         rows = cs.row_labels or [str(i) for i in range(cs.rows)]
-        with div("cscan-frame"):
-            with div("cscan-yaxis"):
-                for lbl in (cols[0], cols[len(cols) // 4], cols[len(cols) // 2], cols[3 * len(cols) // 4], cols[-1]):
-                    span(f"{lbl}°" if _num(lbl) else lbl)
-            with div("cscan-scroll"):
-                img = ui.element("img").classes("cscan").props(
-                    f'src="{_png_url(cs.png)}" alt="Close-up of the map" draggable=false')
-                img.on("mousemove", self._hover, js_handler=(
-                    "(e) => emit({x: e.offsetX / e.target.clientWidth, y: e.offsetY / e.target.clientHeight})"),
-                    throttle=0.06)
-                img.on("click", self._pin, js_handler=(
-                    "(e) => emit({x: e.offsetX / e.target.clientWidth, y: e.offsetY / e.target.clientHeight})"))
-                img.on("mouseleave", self._leave).mark("cscan")
-                with div("cscan-xaxis"):
-                    n = 6
-                    for i in range(n + 1):
-                        r = cs.first_row + round(i * (cs.last_row - 1 - cs.first_row) / n)
-                        lbl = rows[min(r, len(rows) - 1)]
-                        span(f"{lbl} mm" if _num(lbl) else lbl)
+        cols = cs.col_labels or [str(i) for i in range(cs.cols)]
+        nx = _every(cs.rows, px, 64)
+        ny = _every(cs.cols, px, 18)
+        x_labels = "".join(f'<span style="--i:{i}">{html.escape(rows[i])}</span>' for i in range(0, cs.rows, nx))
+        y_labels = "".join(f'<span style="--j:{j}">{html.escape(cols[j])}°</span>' for j in range(0, cs.cols, ny))
+        with div("map-scroll").props(f'id="map-{uid}"').style(f"--cell:{px}px;--w:{cs.rows};--h:{cs.cols}"):
+            with div("map-canvas"):
+                div("map-corner", text="mm / °")
+                ui.html(x_labels).classes("map-xruler")
+                ui.html(y_labels).classes("map-yruler")
+                with div("map-body"):
+                    img = ui.element("img").classes("map-img").props(
+                        f'src="{_png_url(cs.png)}" alt="Map of every cell" draggable=false')
+                    move = (f'(e) => {{const c = {px}, r = Math.floor(e.offsetX / c), a = Math.floor(e.offsetY / c);'
+                            f'const h = document.getElementById("mh-{uid}");'
+                            f'if (h) {{h.style.display = "block"; h.style.transform = '
+                            f'"translate(" + r * c + "px," + a * c + "px)";}} emit({{r: r, a: a}});}}')
+                    img.on("mousemove", self._hover, js_handler=move, throttle=0.04)
+                    img.on("click", self._pin, js_handler=(
+                        f"(e) => emit({{r: Math.floor(e.offsetX / {px}), a: Math.floor(e.offsetY / {px})}})"))
+                    img.on("mouseleave", self._leave, js_handler=(
+                        f'() => {{const h = document.getElementById("mh-{uid}"); if (h) h.style.display = "none";'
+                        f' emit();}}')).mark("cscan")
+                    if px >= 7:
+                        div("map-grid")
+                    if self.area is not None and self.area < len(self.areas):
+                        a = self.areas[self.area]
+                        ui.element("div").classes("map-area").style(
+                            f"--x:{a.first_row};--y:{a.first_col};--aw:{a.last_row - a.first_row + 1};"
+                            f"--ah:{a.last_col - a.first_col + 1}")
+                    ui.element("div").classes("map-hover").props(f'id="mh-{uid}"')
+        # Scroll to the selected area (or keep the centre after a zoom)
+        centre, self._centre = self._centre, None
+        if centre:
+            target = f"m.scrollLeft = {centre[0]} * m.scrollWidth - m.clientWidth / 2;" \
+                     f"m.scrollTop = {centre[1]} * m.scrollHeight - m.clientHeight / 2;"
+        elif self.area is not None and self.area < len(self.areas):
+            a = self.areas[self.area]
+            cx, cy = (a.first_row + a.last_row + 1) / 2, (a.first_col + a.last_col + 1) / 2
+            target = f"m.scrollTo({{left: 52 + {cx} * {px} - m.clientWidth / 2, " \
+                     f"top: 22 + {cy} * {px} - m.clientHeight / 2, behavior: 'smooth'}});"
+        else:
+            target = ""
+        if target:
+            ui.timer(0.05, lambda: ui.run_javascript(
+                f'(function go(n) {{const m = document.getElementById("map-{uid}");'
+                f'if (!m) {{ if (n < 20) setTimeout(() => go(n + 1), 50); return; }} {target}}})(0)'), once=True)
 
-    def _cell_from(self, e) -> dict | None:
-        cs = self.close
+    def _cell(self, e) -> dict | None:
+        cs = self.full
         if cs is None or not isinstance(e.args, dict):
             return None
-        x = min(max(int(e.args.get("x", 0) * cs.width), 0), cs.width - 1)
-        y = min(max(int(e.args.get("y", 0) * cs.height), 0), cs.height - 1)
-        return inspect_service.cell_at(self.fa, x, y, cs.rows_per_px, cs.first_row)
+        r = min(max(int(e.args.get("r", 0)), 0), cs.rows - 1)
+        a = min(max(int(e.args.get("a", 0)), 0), cs.cols - 1)
+        return inspect_service.cell_at(self.fa, r, a, 1)
 
     def _hover(self, e) -> None:
-        self.hover = self._cell_from(e)
+        self.hover = self._cell(e)
         self.readout.refresh()
 
     def _leave(self, _e=None) -> None:
@@ -519,7 +530,7 @@ class FilePanel:
         self.readout.refresh()
 
     def _pin(self, e) -> None:
-        self.pinned = self._cell_from(e)
+        self.pinned = self._cell(e)
         self.readout.refresh()
 
     @ui.refreshable_method
@@ -529,31 +540,64 @@ class FilePanel:
             if not cell:
                 span("Move over the map to read a cell; click to keep it here", "muted")
                 return
-            span(f"Position {cell['position']} mm · angle {cell['angle']}°", "text-weight-medium")
+            span(f"Position {cell['position']} mm", "text-weight-medium")
+            span(f"Angle {cell['angle']}°", "text-weight-medium")
             if cell["value"] is not None:
-                pct = f" ({cell['pct_nominal']:.0f}% of nominal)" if cell["pct_nominal"] else ""
+                pct = f" · {cell['pct_nominal']:.0f}% of nominal" if cell["pct_nominal"] else ""
                 span(f"{cell['value']:.2f} mm{pct}", "num")
             badge(cell["label"], _KIND_BADGE.get(cell["kind"], ""))
-            if cell["kind"] in (inspect_service.LOW, inspect_service.REAL) and self.pinned is cell:
+            if self.pinned is cell:
                 div("spacer")
-                button("Review this cell", lambda c=cell: self._review((c["row_idx"], c["col_idx"])),
-                       kind="primary", icon="monitor_heart").mark("review-this-cell")
+                button("Profile at this angle", lambda c=cell: self._show_angle(c["col_idx"]), kind="ghost")
+                if cell["kind"] in (inspect_service.LOW, inspect_service.REAL):
+                    button("Review this cell", lambda c=cell: self._review((c["row_idx"], c["col_idx"])),
+                           kind="primary", icon="monitor_heart").mark("review-this-cell")
 
-    # ── Profile: along the joint, all angles or one ─────────────────
-    async def _set_angle(self, col: int | None) -> None:
-        if col is not None and self.overview:
-            col %= self.overview.cols
+    def _show_angle(self, col: int) -> None:
         self.angle = col
+        self.tab = "profile"
+        self.tabs.refresh()
         self.body.refresh()
 
-    def _profile_tab(self) -> None:
-        fa, ov = self.fa, self.overview
-        cols = (ov.col_labels if ov else []) or [str(i) for i in range(ov.cols if ov else 0)]
+    # ── Profile: along the joint, all angles or one ─────────────────
+    def _cols(self) -> list[str]:
+        cs = self.full
+        return (cs.col_labels if cs else []) or [str(i) for i in range(cs.cols if cs else 0)]
+
+    def _series(self) -> dict:
+        fa = self.fa
+        if self.angle is None or self.prof_all is None:
+            return charts.series(self.prof_all, fa.minimum_mm, self.yr, None, self._cols(), fa.nominal_mm) \
+                if self.prof_all else {}
+        prof = inspect_service.profile(fa, column=self.angle)
+        return charts.series(prof, fa.minimum_mm, self.yr, self.prof_all, self._cols(), fa.nominal_mm) \
+            if prof else {}
+
+    async def _set_angle(self, col: int | None) -> None:
+        """Change the angle; within one-angle mode the line morphs in place."""
+        n = len(self._cols())
+        if col is not None and n:
+            col %= n
+        mode_changed = (col is None) != (self.angle is None)
+        self.angle = col
+        if mode_changed:
+            self.body.refresh()
+            return
+        data = await asyncio.to_thread(self._series)
+        # The clicked control is redrawn below, so the script goes through the panel
+        if data and self.dlg is not None and not self.dlg.is_deleted:
+            self.dlg.client.run_javascript(charts.profile_js(self.uid, data))
+        self.profile_tools.refresh()
+
+    @ui.refreshable_method
+    def profile_tools(self) -> None:
+        cols = self._cols()
         with div("profile-tools"):
             with div("seg"):
                 button("Thinnest around the joint", lambda: self._set_angle(None), kind="ghost").classes(
                     "seg-on" if self.angle is None else "").mark("profile-all")
-                button("One angle", lambda: self._set_angle(self.angle or self._worst_col()),
+                button("One angle", lambda: self._set_angle(self.angle if self.angle is not None
+                                                             else self._worst_col()),
                        kind="ghost").classes("seg-on" if self.angle is not None else "").mark("profile-one")
             if self.angle is not None and cols:
                 button(icon="chevron_left", kind="icon ghost", on_click=lambda: self._set_angle(self.angle - 1),
@@ -567,32 +611,33 @@ class FilePanel:
                 span(f"Angle {lbl}°" if _num(lbl) else f"Column {lbl}", "angle-label")
                 if self.areas:
                     button("Thinnest angle", lambda: self._set_angle(self._worst_col()), kind="ghost")
-        with ui.element("section"):
-            with div("section-title"):
-                span("Wall along the joint" + ("" if self.angle is None else f" at {cols[self.angle]}°"))
-                div("spacer")
-                with div("legend"):
-                    keys = ((("line-key-thin", "Thinnest around the joint"), ("line-key-mean", "Mean"))
-                            if self.angle is None else
-                            (("line-key-thin", "This angle"), ("line-key-ctx", "Thinnest around the joint")))
-                    for cls, label in (*keys, ("line-key-low", "Below threshold")):
-                        with ui.element("span"):
-                            ui.element("i").classes(cls)
-                            span(label)
-            if self.angle is None:
-                if self.prof_all:
-                    ui.html(charts.profile_svg(self.prof_all, fa.nominal_mm, fa.minimum_mm))
-            else:
-                prof = inspect_service.profile(fa, column=self.angle)
-                if prof:
-                    ui.html(charts.profile_svg(prof, fa.nominal_mm, fa.minimum_mm, context=self.prof_all))
+            div("spacer")
+            with div("legend"):
+                keys = ((("line-key-thin", "Thinnest around the joint"), ("line-key-mean", "Mean"))
+                        if self.angle is None else
+                        (("line-key-thin", "This angle"), ("line-key-ctx", "Thinnest around the joint")))
+                for cls, label in (*keys, ("line-key-low", "Below threshold")):
+                    with ui.element("span"):
+                        ui.element("i").classes(cls)
+                        span(label)
+
+    def _profile_tab(self) -> None:
+        fa = self.fa
+        self.profile_tools()
+        data = self._series()
+        if self.prof_all and data:
+            ui.html(charts.profile_svg(self.uid, self.prof_all, fa.nominal_mm, fa.minimum_mm, self.yr, data))
+            js = charts.profile_js(self.uid, data)
+            ui.timer(0.05, lambda: ui.run_javascript(js), once=True)
         div("muted", "small-note", text=(
-            "Each point is the thinnest reading around the joint at that position; the mean is the "
-            "average there." if self.angle is None else
-            "The reading at this one angle along the joint. Step through angles with the arrows or the "
-            "slider; the grey line is the thinnest around the joint for comparison."))
+            "Hover the chart for the position, angle and thickness. Each point is the thinnest reading "
+            "around the joint at that position." if self.angle is None else
+            "The reading at one angle along the joint. Step through angles with the arrows or the slider; "
+            "the grey line is the thinnest around the joint for comparison."))
 
     def _worst_col(self) -> int:
+        if self.area is not None and self.area < len(self.areas):
+            return self.areas[self.area].min_col
         return self.areas[0].min_col if self.areas else 0
 
     # ── Cells ───────────────────────────────────────────────────────

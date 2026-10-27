@@ -200,6 +200,8 @@ class Profile:
     positions: list[float]     # axial position of each point (mm, or row number)
     mins: list[float | None]   # thinnest reading around the joint at that position
     means: list[float | None]
+    maxs: list[float | None] = field(default_factory=list)
+    min_cols: list[int | None] = field(default_factory=list)   # angle (column) of the thinnest
     numeric_positions: bool = True
 
 
@@ -222,14 +224,17 @@ def profile(fa: FileAnalysis, max_points: int = 700, column: int | None = None) 
     n = len(gf.grid_data)
     k = max(1, math.ceil(n / max_points))
     out = Profile([], [], [])
+    first_col = column or 0
     for start in range(0, n, k):
-        lo, total, count = math.inf, 0.0, 0
+        lo, hi, total, count, lo_col = math.inf, -math.inf, 0.0, 0, None
         for row in gf.grid_data[start:start + k]:
             cells = row if column is None else row[column:column + 1]
-            for cell in cells:
+            for c, cell in enumerate(cells):
                 v = _reading(cell)
                 if v is not None and 0 < v <= upper:
-                    lo = min(lo, v)
+                    if v < lo:
+                        lo, lo_col = v, first_col + c
+                    hi = max(hi, v)
                     total += v
                     count += 1
         pos, numeric = _position(gf.row_labels[start] if start < len(gf.row_labels) else None, start)
@@ -237,6 +242,8 @@ def profile(fa: FileAnalysis, max_points: int = 700, column: int | None = None) 
         out.positions.append(pos)
         out.mins.append(lo if count else None)
         out.means.append(total / count if count else None)
+        out.maxs.append(hi if count else None)
+        out.min_cols.append(lo_col)
     return out
 
 
