@@ -2,11 +2,14 @@
 NDT Inspector — Build Script
 
 Mirrors nicegui-pack exactly (which is confirmed working),
-then adds Cython compilation for business logic protection.
+then adds Cython compilation for business logic protection, and wraps the
+result in an installer (Inno Setup 6).
 
 Usage:
-  python build_app.py                         # Full protected build
+  python build_app.py                         # Full protected build + installer
   python build_app.py --skip-compile          # No Cython (same as nicegui-pack)
+  python build_app.py --no-installer          # Only the dist/NDT Inspector folder
+  python build_app.py --installer             # Only (re)make the installer from dist
 """
 
 import argparse
@@ -274,12 +277,56 @@ def selftest(app_dir, app_name):
         sys.exit(1)
 
 
+def find_iscc() -> Path | None:
+    """Inno Setup's command-line compiler: ISCC env var, PATH, or the
+    default per-user / all-users install folders."""
+    candidates = [os.environ.get("ISCC"), shutil.which("ISCC")]
+    for base in ("LOCALAPPDATA", "ProgramFiles(x86)", "ProgramFiles"):
+        root = os.environ.get(base)
+        if root:
+            sub = Path(root) / ("Programs" if base == "LOCALAPPDATA" else "")
+            candidates.append(str(sub / "Inno Setup 6" / "ISCC.exe"))
+    for c in candidates:
+        if c and Path(c).is_file():
+            return Path(c)
+    return None
+
+
+def build_installer(app_dir: Path) -> Path:
+    """Compile installer/NDT Inspector.iss around app_dir into dist/."""
+    iscc = find_iscc()
+    if iscc is None:
+        print("[installer] ERROR: Inno Setup 6 not found. Install it (winget install "
+              "JRSoftware.InnoSetup) or set ISCC to the path of ISCC.exe.")
+        sys.exit(1)
+    if not (app_dir / f"{APP_NAME}.exe").is_file():
+        print(f"[installer] ERROR: no build at {app_dir}. Run build_app.py first.")
+        sys.exit(1)
+    out = ROOT / "dist"
+    setup = out / f"NDT-Inspector-{VERSION}-Setup.exe"
+    setup.unlink(missing_ok=True)
+    print(f"[installer] {iscc.name} -> {setup.name}")
+    r = subprocess.run([str(iscc), "/Q", f"/DAppVersion={VERSION}", f"/DSourceDir={app_dir}",
+                        f"/O{out}", str(ROOT / "installer" / f"{APP_NAME}.iss")])
+    if r.returncode != 0 or not setup.is_file():
+        print("[installer] ERROR: Inno Setup failed")
+        sys.exit(1)
+    return setup
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build NDT Inspector")
     parser.add_argument("--skip-compile", action="store_true")
     parser.add_argument("--name", default=APP_NAME)
     parser.add_argument("--no-clean", action="store_true")
+    parser.add_argument("--no-installer", action="store_true", help="stop after the app folder")
+    parser.add_argument("--installer", action="store_true",
+                        help="only make the installer from the existing dist folder")
     args = parser.parse_args()
+
+    if args.installer:
+        print(f"[installer] {build_installer(ROOT / 'dist' / args.name)}")
+        return
 
     from core.update_config import PUBLIC_KEY_B64
     if not PUBLIC_KEY_B64:
@@ -307,11 +354,14 @@ def main():
 
     add_legal_files(app_dir)
     selftest(app_dir, args.name)
+    setup = None if args.no_installer else build_installer(app_dir)
 
     total_mb = sum(f.stat().st_size for f in app_dir.rglob("*") if f.is_file()) / 1024 / 1024
     print(f"\n{'=' * 60}")
     print(f"  BUILD COMPLETE -- {total_mb:.1f} MB")
-    print(f"  {app_dir}")
+    print(f"  App folder: {app_dir}")
+    if setup:
+        print(f"  Installer:  {setup} ({setup.stat().st_size / 1024 / 1024:.1f} MB)")
     print(f"{'=' * 60}")
 
 

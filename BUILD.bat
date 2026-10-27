@@ -1,7 +1,7 @@
 @echo off
 title NDT Inspector Build
 echo ============================================================
-echo   NDT Inspector Build (with Cython protection)
+echo   NDT Inspector Build (Cython protection + installer)
 echo ============================================================
 echo.
 
@@ -31,7 +31,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [3/4] Compiling + Packaging + Self-test...
+echo [3/4] Compiling + Packaging + Self-test + Installer...
 echo.
 python build_app.py --name "NDT Inspector"
 set BUILD_RC=%errorlevel%
@@ -41,7 +41,7 @@ call deactivate
 echo.
 if "%BUILD_RC%"=="0" if exist "dist\NDT Inspector\NDT Inspector.exe" (
     echo   BUILD SUCCESSFUL
-    echo   Output: dist\NDT Inspector\
+    echo   Give users the installer: dist\NDT-Inspector-*-Setup.exe
 ) else (
     echo   BUILD FAILED
 )

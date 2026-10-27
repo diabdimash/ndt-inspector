@@ -3,19 +3,21 @@ Self-update for the packaged (Cython + PyInstaller) app.
 
 Release layout (see release.py):
   latest.json               signed manifest, attached to every release
-  NDT-Inspector-X.Y.Z-win64.zip   the whole onedir build
+  NDT-Inspector-X.Y.Z-Setup.exe   the installer ("setup" in the manifest)
+  NDT-Inspector-X.Y.Z-win64.zip   the whole onedir build, for copies before 2.4
 
 Flow:
   1. check_for_update()  fetch latest.json, verify its Ed25519 signature,
-                         compare versions
-  2. download_update()   download the zip, verify size + SHA-256, unpack it
-                         into a staging folder next to the user's data
+                         compare versions; prefer the installer
+  2. download_update()   download it, verify size + SHA-256; a zip is
+                         unpacked into a staging folder next to the user's data
   3. install_and_restart() write a small .cmd script and start it detached;
                          the app then exits. The script waits for the app's
                          process to end (Windows locks loaded .pyd/.dll
-                         files), backs up the install folder, mirrors the new
-                         build over it, rolls back if that fails, and starts
-                         the app again.
+                         files), backs up the install folder, runs the
+                         installer silently into the same folder (or mirrors
+                         the unpacked zip over it), rolls back if that
+                         fails, and starts the app again.
 
 The whole build is replaced each time: compiled .pyd modules are tied to the
 bundled Python, so individual files are never patched. User data lives in
@@ -61,6 +63,7 @@ class UpdateInfo:
     size: int
     notes: str = ""
     published: str = ""
+    setup: bool = False   # url is the installer, not the zip
 
 
 # ── Versions ─────────────────────────────────────────────────────────────────
@@ -167,13 +170,15 @@ def check_for_update(current_version: str, location: str | None = None) -> Updat
 
     if not is_newer(payload["version"], current_version):
         return None
+    package = payload.get("setup") or payload
     return UpdateInfo(
         version=payload["version"],
-        url=_resolve(loc, payload["url"]),
-        sha256=payload["sha256"].lower(),
-        size=int(payload["size"]),
+        url=_resolve(loc, package["url"]),
+        sha256=package["sha256"].lower(),
+        size=int(package["size"]),
         notes=payload.get("notes", ""),
         published=payload.get("published", ""),
+        setup="setup" in payload,
     )
 
 
@@ -193,7 +198,8 @@ def download_update(
     progress: Callable[[int, int], None] | None = None,
     cancel: threading.Event | None = None,
 ) -> Path:
-    """Download, verify and unpack a release. Returns the staged app folder.
+    """Download, verify and stage a release. Returns the installer, or the
+    unpacked app folder for a zip.
 
     Only one download runs at a time (a second call raises UpdateError
     instead of wiping the first one's files); setting ``cancel`` stops it.
@@ -211,7 +217,14 @@ def _download_locked(info, progress, cancel) -> Path:
     for old in work.iterdir():  # leftovers from earlier updates
         shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
 
-    zip_path = work / f"NDT-Inspector-{info.version}.zip"
+    # Kept short: the bundle's deepest files are ~110 characters below this
+    # folder and Windows paths are limited to 260 characters.
+    stage = work / f"v{info.version}"
+    if info.setup:
+        stage.mkdir()
+        zip_path = stage / f"NDT-Inspector-{info.version}-Setup.exe"
+    else:
+        zip_path = work / f"NDT-Inspector-{info.version}.zip"
     h = hashlib.sha256()
     done = 0
     try:
@@ -237,10 +250,9 @@ def _download_locked(info, progress, cancel) -> Path:
     if done != info.size or h.hexdigest() != info.sha256:
         zip_path.unlink(missing_ok=True)
         raise UpdateError("Downloaded file is damaged (size or checksum mismatch)")
+    if info.setup:
+        return zip_path
 
-    # Kept short: the bundle's deepest files are ~110 characters below this
-    # folder and Windows paths are limited to 260 characters.
-    stage = work / f"v{info.version}"
     try:
         with zipfile.ZipFile(zip_path) as zf:
             for name in zf.namelist():  # refuse paths that escape the folder
@@ -333,19 +345,27 @@ goto wait
 if errorlevel 8 goto fail_backup
 copy /Y "%NDT_U_DEST%\%NDT_U_EXE%" "%NDT_U_BACKUP%\%NDT_U_EXE%" >> "%NDT_U_LOG%"
 if errorlevel 1 goto fail_backup
+if defined NDT_U_SETUP goto run_setup
 
 "%SYS%\robocopy.exe" "%NDT_U_NEW%\_internal" "%NDT_U_DEST%\_internal" /MIR /IS /IT /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >> "%NDT_U_LOG%"
 if errorlevel 8 goto rollback
 copy /Y "%NDT_U_NEW%\%NDT_U_EXE%" "%NDT_U_DEST%\%NDT_U_EXE%" >> "%NDT_U_LOG%"
 if errorlevel 1 goto rollback
+goto installed
 
+rem Silent installer into the same folder (Inno Setup; exit code 0 = done)
+:run_setup
+"%NDT_U_SETUP%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /DIR="%NDT_U_DEST%" /LOG="%NDT_U_SETUP_LOG%"
+if errorlevel 1 goto rollback
+
+:installed
 echo [%date% %time%] Update installed >> "%NDT_U_LOG%"
 call :restart
 rmdir /S /Q "%NDT_U_NEW%" 2>nul
 exit /b 0
 
 :rollback
-echo [%date% %time%] UPDATE FAILED: copy failed, previous version restored >> "%NDT_U_LOG%"
+echo [%date% %time%] UPDATE FAILED: the new version could not be installed, previous version restored >> "%NDT_U_LOG%"
 "%SYS%\robocopy.exe" "%NDT_U_BACKUP%\_internal" "%NDT_U_DEST%\_internal" /MIR /IS /IT /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >> "%NDT_U_LOG%"
 copy /Y "%NDT_U_BACKUP%\%NDT_U_EXE%" "%NDT_U_DEST%\%NDT_U_EXE%" >> "%NDT_U_LOG%"
 call :restart
@@ -369,8 +389,14 @@ exit /b 0
 
 def update_script_env(pid: int, new: Path, dest: Path, backup: Path, log_path: Path,
                       exe: str = APP_EXE) -> dict:
-    """Environment for the update script (paths travel as Unicode values)."""
+    """Environment for the update script (paths travel as Unicode values).
+
+    ``new`` is the unpacked app folder, or the installer to run silently."""
     env = dict(os.environ)
+    env.pop("NDT_U_SETUP", None)
+    if new.is_file():
+        env.update(NDT_U_SETUP=str(new), NDT_U_SETUP_LOG=str(log_path.with_name("setup.log")))
+        new = new.parent   # removed after a successful update
     env.update({
         "NDT_U_PID": str(pid), "NDT_U_NEW": str(new), "NDT_U_DEST": str(dest),
         "NDT_U_BACKUP": str(backup), "NDT_U_LOG": str(log_path), "NDT_U_EXE": exe,
@@ -400,8 +426,9 @@ def last_update_problem() -> str | None:
     return failed[-1].split("UPDATE FAILED:", 1)[1].strip()
 
 
-def install_and_restart(staged_app_dir: Path) -> Path:
-    """Start the detached swap script. The caller must exit the app right after.
+def install_and_restart(staged: Path) -> Path:
+    """Start the detached update script for what download_update() staged.
+    The caller must exit the app right after.
 
     Returns the path of the log the script writes.
     """
@@ -411,7 +438,7 @@ def install_and_restart(staged_app_dir: Path) -> Path:
     work = updates_dir()
     log_path = work / "update.log"
     script = write_update_script(work / "apply_update.cmd")
-    env = update_script_env(os.getpid(), staged_app_dir, install_dir(),
+    env = update_script_env(os.getpid(), staged, install_dir(),
                             work / "previous-version", log_path)
 
     flags = 0

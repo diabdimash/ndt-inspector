@@ -27,7 +27,7 @@ if errorlevel 1 (
 )
 
 echo.
-python build_app.py --skip-compile --name "NDT Inspector"
+python build_app.py --skip-compile --no-installer --name "NDT Inspector"
 set BUILD_RC=%errorlevel%
 
 call deactivate

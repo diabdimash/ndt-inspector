@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -22,8 +23,8 @@ def keys(monkeypatch):
     return priv, pub
 
 
-def _release(tmp_path, priv, version="9.0.0", files=None, url=None, tamper=False):
-    """Write a zip + signed latest.json the way release.py does."""
+def _release(tmp_path, priv, version="9.0.0", files=None, url=None, tamper=False, setup=None):
+    """Write a zip (+ installer) + signed latest.json the way release.py does."""
     files = files or {"NDT Inspector/NDT Inspector.exe": b"exe",
                       "NDT Inspector/_internal/base_library.zip": b"lib"}
     zip_path = tmp_path / f"NDT-Inspector-{version}-win64.zip"
@@ -37,6 +38,11 @@ def _release(tmp_path, priv, version="9.0.0", files=None, url=None, tamper=False
         "size": zip_path.stat().st_size,
         "notes": "Test release",
     }
+    if setup is not None:
+        exe = tmp_path / f"NDT-Inspector-{version}-Setup.exe"
+        exe.write_bytes(setup)
+        payload["setup"] = {"url": exe.name, "sha256": hashlib.sha256(setup).hexdigest(),
+                            "size": len(setup)}
     manifest = updater.sign_manifest(payload, priv)
     if tamper:
         manifest["payload"]["url"] = "https://evil.example/x.zip"
@@ -67,6 +73,17 @@ def test_check_finds_newer_signed_release(tmp_path, keys):
     assert info.version == "9.0.0"
     assert info.url == str(tmp_path / "NDT-Inspector-9.0.0-win64.zip")  # relative to manifest
     assert info.notes == "Test release"
+
+
+def test_check_prefers_the_installer(tmp_path, keys):
+    manifest = _release(tmp_path, keys[0], setup=b"setup")
+    info = updater.check_for_update("2.1.0", str(manifest))
+    assert info.setup
+    assert info.url == str(tmp_path / "NDT-Inspector-9.0.0-Setup.exe")
+    assert info.size == 5
+    # Copies before 2.4 read only the top-level zip fields, still signed
+    payload = json.loads(manifest.read_text())["payload"]
+    assert payload["url"].endswith("-win64.zip")
 
 
 def test_check_returns_none_when_current(tmp_path, keys):
@@ -104,6 +121,13 @@ def test_download_verifies_and_stages(tmp_path, keys):
     assert (app_dir / "_internal").is_dir()
     assert seen[-1] == (info.size, info.size)
     assert not list(updater.updates_dir().glob("*.zip"))  # zip removed after unpacking
+
+
+def test_download_stages_the_installer_as_is(tmp_path, keys):
+    info = updater.check_for_update("2.1.0", str(_release(tmp_path, keys[0], setup=b"setup")))
+    staged = updater.download_update(info)
+    assert staged.is_file() and staged.read_bytes() == b"setup"
+    assert staged.parent.parent == updater.updates_dir()
 
 
 def test_download_rejects_checksum_mismatch(tmp_path, keys):
@@ -214,3 +238,33 @@ def test_update_script_waits_for_running_app_and_cancels_safely(tmp_path):
     assert r.returncode == 1
     assert (dest / exe).read_bytes() == b"old"
     assert "still running" in log_path.read_text(encoding="utf-8", errors="replace")
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows update script")
+def test_failed_silent_install_restores_the_previous_version(tmp_path):
+    """The installer runs in place of the copy; if it fails, the backup comes back."""
+    import shutil
+    import subprocess
+    import sys
+    exe = "NDTTestApp.exe"
+    dest, stage = tmp_path / "Tools 100%" / "app", tmp_path / "v9"
+    (dest / "_internal").mkdir(parents=True)
+    (dest / exe).write_bytes(b"old")
+    (dest / "_internal" / "lib.bin").write_bytes(b"old")
+    stage.mkdir()
+    # python.exe stands in for the installer: given "/VERYSILENT" as a script
+    # name, it exits with an error, as a failed Setup would
+    setup = Path(shutil.copy2(sys.executable, stage / "Setup.exe"))
+    script = tmp_path / "apply.cmd"
+    log_path = tmp_path / "update.log"
+    updater.write_update_script(script)
+    env = updater.update_script_env(999999, setup, dest, tmp_path / "backup", log_path, exe=exe)
+    assert env["NDT_U_NEW"] == str(stage)
+    env["NDT_UPDATE_NO_RESTART"] = "1"
+    r = subprocess.run(["cmd.exe", "/c", str(script)], env=env, timeout=120,
+                       capture_output=True)
+    text = log_path.read_text(encoding="utf-8", errors="replace")
+    assert r.returncode == 1, text
+    assert "could not be installed, previous version restored" in text
+    assert (dest / exe).read_bytes() == b"old"
+    assert (dest / "_internal" / "lib.bin").read_bytes() == b"old"

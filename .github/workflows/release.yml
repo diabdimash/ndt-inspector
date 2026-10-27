@@ -1,6 +1,6 @@
-# Builds the Cython-protected app on a version tag and publishes ONLY the
-# compiled build to the public releases repo, where installed apps look
-# for updates. Source code never leaves this private repo.
+# Builds the Cython-protected app and its installer on a version tag and
+# publishes ONLY those to the public releases repo, where installed apps
+# look for updates. Source code never leaves this private repo.
 #
 # Secrets (repo Settings → Secrets and variables → Actions):
 #   NDT_UPDATE_SIGNING_KEY   contents of the private key file made by
@@ -58,7 +58,7 @@ jobs:
           python -m pip_audit -r requirements.lock --disable-pip
 
       - name: Build (Cython + PyInstaller + self-test)
-        run: python build_app.py --name "NDT Inspector"
+        run: python build_app.py --name "NDT Inspector" --no-installer
 
       - name: Code-sign the exe
         if: env.HAS_CERT == 'true'
@@ -66,16 +66,24 @@ jobs:
         env:
           CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: ./tools/sign.ps1 "dist\NDT Inspector\NDT Inspector.exe"
+
+      - name: Installer (Inno Setup)
+        shell: pwsh
         run: |
-          $pfx = Join-Path $env:RUNNER_TEMP "cert.pfx"
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_PFX_BASE64))
-          try {
-            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
-              Sort-Object FullName -Descending | Select-Object -First 1
-            & $signtool.FullName sign /f $pfx /p $env:CERT_PASSWORD /fd SHA256 `
-              /tr http://timestamp.digicert.com /td SHA256 "dist\NDT Inspector\NDT Inspector.exe"
-            if ($LASTEXITCODE -ne 0) { throw "signtool failed" }
-          } finally { Remove-Item $pfx -ErrorAction SilentlyContinue }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+          python build_app.py --installer
+          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+
+      - name: Code-sign the installer
+        if: env.HAS_CERT == 'true'
+        shell: pwsh
+        env:
+          CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: ./tools/sign.ps1 (Get-Item "dist\NDT-Inspector-*-Setup.exe").FullName
 
       - name: Package and sign the update manifest
         shell: bash
@@ -94,7 +102,7 @@ jobs:
         run: |
           PRE=""
           case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" release/*.zip release/latest.json \
+          gh release create "$GITHUB_REF_NAME" release/*-Setup.exe release/*.zip release/latest.json \
             --repo "$RELEASES_REPO" $PRE \
             --title "NDT Inspector $GITHUB_REF_NAME" \
             --notes-file release/notes.md
