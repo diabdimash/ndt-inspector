@@ -57,3 +57,25 @@ def test_shutdown_ends_a_process_whose_server_hangs(monkeypatch):
             break
         time.sleep(0.02)
     assert calls == ["shutdown", "logging", ("exit", 0)]
+
+
+def test_watch_for_stop_ends_a_stuck_stop_whatever_started_it(monkeypatch):
+    import threading
+    import time
+
+    from views import lifecycle
+    exits = []
+    monkeypatch.setattr(lifecycle.logging, "shutdown", lambda: None)
+    monkeypatch.setattr(lifecycle.os, "_exit", lambda code: exits.append(code))
+
+    class FakeServer:
+        should_exit = False
+    server = FakeServer()
+    t = threading.Thread(target=lifecycle.watch_for_stop, kwargs=dict(force_after=0.1, poll=0.02, server=server),
+                         daemon=True)
+    t.start()
+    time.sleep(0.15)
+    assert exits == []                   # running normally: nothing happens
+    server.should_exit = True
+    t.join(timeout=2)
+    assert exits == [0]

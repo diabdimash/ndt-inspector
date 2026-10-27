@@ -197,6 +197,8 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
             background_tasks.create(_watchdog(), name="idle-stop")
         if open_browser:
             background_tasks.create(_open_browser_when_ready(), name="open-browser")
+        if auto_stop:
+            threading.Thread(target=watch_for_stop, name="exit-watch", daemon=True).start()
 
     def _shutdown():
         try:
@@ -217,6 +219,33 @@ def install(port: int, auto_stop: bool, require_key: bool, open_browser: bool):
 FORCE_EXIT_AFTER = 10.0
 
 
+def _force_exit(reason: str) -> None:
+    log.warning("%s, ending the process", reason)
+    from services.system import close_database
+    close_database()
+    logging.shutdown()
+    os._exit(0)
+
+
+def watch_for_stop(force_after: float = FORCE_EXIT_AFTER, poll: float = 1.0, server=None) -> None:
+    """End the process if the server has been stopping for ``force_after``
+    seconds, whatever started the stop (Quit, the idle timer, an update, or
+    the server itself). Runs in a daemon thread for the app's lifetime."""
+    if server is None:
+        from nicegui.server import Server
+        server = Server.instance
+    since = None
+    while True:
+        time.sleep(poll)
+        if not getattr(server, "should_exit", False):
+            since = None
+            continue
+        since = since or time.monotonic()
+        if time.monotonic() - since >= force_after:
+            _force_exit(f"Server still stopping after {force_after:.0f}s")
+            return
+
+
 def shutdown(force_after: float = FORCE_EXIT_AFTER) -> None:
     """Stop the server; if the process is still alive ``force_after``
     seconds later, close the database and end it.
@@ -227,11 +256,7 @@ def shutdown(force_after: float = FORCE_EXIT_AFTER) -> None:
     """
     def _force():
         time.sleep(force_after)
-        log.warning("Server did not stop within %.0fs, ending the process", force_after)
-        from services.system import close_database
-        close_database()
-        logging.shutdown()
-        os._exit(0)
+        _force_exit(f"Server did not stop within {force_after:.0f}s")
     threading.Thread(target=_force, name="force-exit", daemon=True).start()
     app.shutdown()
 

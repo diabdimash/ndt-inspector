@@ -56,21 +56,31 @@ def hidden_imports() -> list[str]:
     return sorted(names)
 
 
+def _clean_dist(dist: Path) -> None:
+    """Empty dist without ever deleting part of a running app.
+
+    Windows refuses to delete a running .exe, so the executables go first:
+    if one is in use, nothing else has been touched. An Explorer window
+    showing the folder only keeps the folders themselves, which PyInstaller
+    reuses."""
+    for exe in sorted(dist.rglob("*.exe")):
+        try:
+            exe.unlink()
+        except OSError:
+            print(f"[clean] ERROR: {exe.name} is running. Close NDT Inspector, then build again. "
+                  "Nothing was deleted.")
+            sys.exit(1)
+    shutil.rmtree(dist, ignore_errors=True)
+    left = [p for p in dist.rglob("*") if p.is_file()] if dist.exists() else []
+    if left:
+        print(f"[clean] ERROR: {len(left)} files in dist could not be deleted (first: {left[0]}).")
+        sys.exit(1)
+
+
 def clean():
-    # A running copy of the app locks files in dist. Renaming the folder
-    # fails as a whole in that case, so nothing is deleted half way.
     dist = ROOT / "dist"
     if dist.exists():
-        old = ROOT / "dist.old"
-        if old.exists():
-            shutil.rmtree(old)
-        try:
-            dist.rename(old)
-        except OSError:
-            print("[clean] ERROR: dist is in use. Close NDT Inspector (and any window "
-                  "open in dist), then build again. Nothing was deleted.")
-            sys.exit(1)
-        shutil.rmtree(old)
+        _clean_dist(dist)
     for d in [ROOT / "build", STAGING_DIR]:
         if d.exists():
             shutil.rmtree(d)
