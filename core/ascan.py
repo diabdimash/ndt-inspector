@@ -2,7 +2,7 @@
 A-scan file parser for NDT Inspector.
 
 Handles the large TXT files (~1 GB+) produced by UT instruments.
-Builds a lightweight index mapping (x_pos, y_pos) → file byte offset,
+Builds a lightweight index mapping (x_pos, y_pos) -> file byte offset,
 then reads individual A-scans on demand via seeking.
 
 File format:
@@ -37,7 +37,7 @@ class AScanHeader:
     gate_width_ns: float = 0.0            # ns
     num_samples: int = 392
     probe_delay_us: float = 0.0           # µs
-    velocity_from_file: bool = False      # False → the default above is used
+    velocity_from_file: bool = False      # False -> the default above is used
     # Set when gate width and sample rate in the header imply different
     # sample spacings (the time axis, and so thickness, uses the gate width)
     timing_mismatch: str | None = None
@@ -50,7 +50,7 @@ class AScanIndex:
     header: AScanHeader = field(default_factory=AScanHeader)
     positions: dict[tuple[float, float], int] = field(default_factory=dict)
     encoding: str = "utf-8"
-    # (x_pos, y_pos) → byte offset in file
+    # (x_pos, y_pos) -> byte offset in file
 
     _xs: list[float] | None = field(default=None, repr=False)
     _ys: list[float] | None = field(default=None, repr=False)
@@ -106,11 +106,11 @@ class AScanData:
 
 def ns_to_depth_mm(ns: float, velocity_mps: float) -> float:
     """Pulse-echo depth: sound travels there and back, so half the path.
-    ns * m/s = 1e-9 m * ... → mm is ns * v / 2e6."""
+    ns * m/s = 1e-9 m * ... -> mm is ns * v / 2e6."""
     return ns * velocity_mps / 2e6
 
 
-# ── Header parsing ──────────────────────────────────────────────────────────
+# Header parsing
 
 _NUM = r"-?[\d.]+"
 
@@ -128,7 +128,7 @@ _THOUSANDS = re.compile(r"^-?\d{1,3}(,\d{3})+(\.\d+)?$")
 
 
 def _header_number(text: str) -> float:
-    """'5,920' → 5920, '25,000,000' → 25e6, '1,25' → 1.25, '5920.5' → 5920.5."""
+    """'5,920' -> 5920, '25,000,000' -> 25e6, '1,25' -> 1.25, '5920.5' -> 5920.5."""
     s = text.strip().rstrip(".,")
     if _THOUSANDS.match(s):
         return float(s.replace(",", ""))
@@ -196,7 +196,7 @@ def _check_timing(header: AScanHeader) -> None:
             log.warning("A-scan header: %s", header.timing_mismatch)
 
 
-# ── Indexing ────────────────────────────────────────────────────────────────
+# Indexing
 
 def index_ascan_file(filepath: str) -> AScanIndex | None:
     path = Path(filepath)
@@ -419,7 +419,7 @@ def _axis_tolerance(values: list[float]) -> float:
 
 
 def find_ascan_for_cell(index: AScanIndex, row_label, col_label) -> AScanData:
-    """A-scan for a grid cell: row label → Y position, column label → X.
+    """A-scan for a grid cell: row label -> Y position, column label -> X.
 
     Raises AScanLookupError when the labels are not positions, or when no
     scan lies within half a raster step of the cell, so a waveform from

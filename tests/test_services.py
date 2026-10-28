@@ -22,7 +22,7 @@ def _br(sid, minimum=12.65):
     return fa
 
 
-# ── Sessions ─────────────────────────────────────────────────────────────────
+# Sessions
 
 def test_session_lifecycle_and_summary():
     sid = session_service.create("  Line 4  ", "MR-6")
@@ -55,7 +55,7 @@ def test_unnamed_session_gets_a_display_name():
     assert session_service.list_sessions()[0].display_name == f"Session {sid[:8]}"
 
 
-# ── Files ────────────────────────────────────────────────────────────────────
+# Files
 
 def test_preview_detects_pipe_type_and_rejects_non_grids():
     br = file_service.preview_upload("Joint3_BR.csv", (SAMPLES / "sample_BR_issues.csv").read_bytes())
@@ -230,7 +230,7 @@ def test_png_writer_checks_its_input():
     assert palette_png(1, 1, b"\x00", [(1, 2, 3)]).startswith(b"\x89PNG")
 
 
-# ── Reviews ──────────────────────────────────────────────────────────────────
+# Reviews
 
 def test_review_queue_save_clear_and_history(tmp_path):
     sid = session_service.create("s", "MR-6")
@@ -295,7 +295,7 @@ def test_save_needs_a_stored_file():
     assert review_service.history(fa) == [] and review_service.reviews_for(fa) == {}
 
 
-# ── Presets ──────────────────────────────────────────────────────────────────
+# Presets
 
 def test_preset_entry_validation_and_reset():
     p = preset_service.load()
@@ -315,7 +315,7 @@ def test_preset_entry_validation_and_reset():
     assert "Booster Line" in preset_service.detection_words()
 
 
-# ── Reports ──────────────────────────────────────────────────────────────────
+# Reports
 
 def test_reports_reject_unknown_detail():
     with pytest.raises(ValueError):
@@ -327,7 +327,7 @@ def test_system_facts():
     assert system.data_dir().is_dir()
 
 
-# ── Pure UI helpers ──────────────────────────────────────────────────────────
+# Pure UI helpers
 
 def test_format_helpers():
     from ui_common import fmt_mm, fmt_when, initials, marker
@@ -385,7 +385,7 @@ def test_profile_chart_hover_data_and_morph():
                                                {"main": "", "second": "", "low": "", "pts": [], "single": False})
 
 
-# ── Layering and styling rules ───────────────────────────────────────────────
+# Layering and styling rules
 
 def _screen_sources():
     from conftest import ROOT

@@ -23,7 +23,7 @@ def _quality(gf, nominal=10.0):
     return calculate_stats_fast(gf.grid_data, nominal).quality_pct
 
 
-# ── Parser ───────────────────────────────────────────────────────────────────
+# Parser
 
 def test_trailing_delimiter_is_not_a_column():
     gf = _parse("t.csv", b"Position,0,6,12,\n0,10,10,10,\n6,10,10,10,\n")
@@ -111,7 +111,7 @@ def test_xlsx_with_wrong_dimension_tag_is_read_fully():
     assert (gf.rows, gf.cols) == (10, 3)
 
 
-# ── A-scan ───────────────────────────────────────────────────────────────────
+# A-scan
 
 def _ascan_file(tmp_path, velocity_line="Velocity 5,920 m/s"):
     lines = [velocity_line, "Sample Rate 25,000,000 Hz", "Probe Delay 1,250"]
@@ -150,7 +150,7 @@ def test_ascan_lookup_refuses_far_or_non_numeric_cells(tmp_path):
         find_ascan_for_cell(idx, "Row A", "12.0")
 
 
-# ── Apply/Set race ───────────────────────────────────────────────────────────
+# Apply/Set race
 
 class _Button:
     is_deleted = False
@@ -175,7 +175,7 @@ def test_only_one_file_change_runs_at_a_time(monkeypatch):
     assert ran == [1] and state.busy is False
 
 
-# ── Deleted model ────────────────────────────────────────────────────────────
+# Deleted model
 
 def test_model_in_use_is_reported_and_kept_in_dropdown():
     import core.storage as st
@@ -188,7 +188,7 @@ def test_model_in_use_is_reported_and_kept_in_dropdown():
     assert manufacturer_options({"MR-6": {}}, "Custom-X") == ["MR-6", "Custom-X"]
 
 
-# ── Excel export ─────────────────────────────────────────────────────────────
+# Excel export
 
 def test_excel_text_is_never_a_formula_and_control_chars_are_removed(tmp_path):
     from export import export_to_excel

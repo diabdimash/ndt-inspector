@@ -66,16 +66,16 @@ class UpdateInfo:
     setup: bool = False   # url is the installer, not the zip
 
 
-# ── Versions ─────────────────────────────────────────────────────────────────
+# Versions
 
 _VERSION_RE = re.compile(r"^\s*[vV]?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-.]?([A-Za-z]+)\.?(\d*))?")
 
 
 def parse_version(v: str) -> tuple:
-    """Sortable version key: 'v2.10.1' → (2, 10, 1, 1, 0).
+    """Sortable version key: 'v2.10.1' -> (2, 10, 1, 1, 0).
 
     A pre-release ('2.2.0-rc1', '2.2.0b2') sorts before its release:
-    '2.2.0-rc1' → (2, 2, 0, 0, 1). Unparseable versions sort lowest.
+    '2.2.0-rc1' -> (2, 2, 0, 0, 1). Unparseable versions sort lowest.
     """
     m = _VERSION_RE.match(v or "")
     if not m:
@@ -91,7 +91,7 @@ def is_newer(candidate: str, current: str) -> bool:
     return parse_version(candidate) > parse_version(current)
 
 
-# ── Manifest signing ─────────────────────────────────────────────────────────
+# Manifest signing
 
 def canonical_payload(payload: dict) -> bytes:
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -124,7 +124,7 @@ def sign_manifest(payload: dict, private_key_b64: str) -> dict:
     return {"payload": payload, "signature": base64.b64encode(sig).decode("ascii")}
 
 
-# ── Fetching ─────────────────────────────────────────────────────────────────
+# Fetching
 
 def manifest_location() -> str:
     return os.environ.get(update_config.MANIFEST_ENV) or update_config.MANIFEST_URL
@@ -182,7 +182,7 @@ def check_for_update(current_version: str, location: str | None = None) -> Updat
     )
 
 
-# ── Download + stage ─────────────────────────────────────────────────────────
+# Download + stage
 
 def updates_dir() -> Path:
     d = get_data_dir() / "updates"
@@ -282,7 +282,7 @@ def _find_app_dir(root: Path) -> Path | None:
     return None
 
 
-# ── Install ──────────────────────────────────────────────────────────────────
+# Install
 
 def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))

@@ -83,7 +83,7 @@ async def _set(user, marker, value):
     return el
 
 
-# ── Navigation ───────────────────────────────────────────────────────────────
+# Navigation
 
 def test_every_screen_has_a_way_out():
     """The app window has no browser buttons: every screen keeps the sidebar
@@ -125,7 +125,7 @@ def test_leaving_the_screen_closes_the_file_inspector():
     _run(scenario)
 
 
-# ── Sessions ─────────────────────────────────────────────────────────────────
+# Sessions
 
 def test_empty_install_creates_first_session():
     import app
@@ -216,7 +216,7 @@ def test_sessions_bulk_delete_with_checkboxes():
     assert session_service.list_sessions() == []
 
 
-# ── Session files ────────────────────────────────────────────────────────────
+# Session files
 
 def test_session_screen_shows_every_column_and_summary():
     import app
@@ -340,7 +340,7 @@ def test_model_change_is_saved():
     assert session_service.load(sid).manufacturer == "HMF"
 
 
-# ── File panel ───────────────────────────────────────────────────────────────
+# File panel
 
 def test_file_panel_tabs_and_settings():
     import app
@@ -411,7 +411,7 @@ def test_map_block_reviews_only_its_cells(tmp_path):
     _run(scenario)
 
 
-# ── Review queue ─────────────────────────────────────────────────────────────
+# Review queue
 
 def test_review_real_not_real_undo_and_keyboard(tmp_path):
     import app
@@ -476,7 +476,7 @@ def test_review_with_nothing_to_review():
     _run(scenario)
 
 
-# ── Upload ───────────────────────────────────────────────────────────────────
+# Upload
 
 def test_upload_confirm_and_add():
     import app
@@ -511,7 +511,7 @@ def test_upload_confirm_and_add():
     assert files["Joint9_BR.csv"].pipe_type == "Booster Line"
 
 
-# ── Settings ─────────────────────────────────────────────────────────────────
+# Settings
 
 def test_settings_models_add_edit_delete_and_reset():
     import app
@@ -558,7 +558,7 @@ def test_model_in_use_cannot_be_deleted():
     assert "built in" in preset_service.delete_model(presets, "MR-6")
 
 
-# ── Updates and quitting ─────────────────────────────────────────────────────
+# Updates and quitting
 
 def test_update_banner_later_and_install_dialog(monkeypatch, tmp_path):
     import app

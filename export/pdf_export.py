@@ -66,7 +66,7 @@ def _esc(text: Any) -> str:
 
 
 def _num(val: Any, d: int = 2, suffix: str = "") -> str:
-    """Rounded half up, as Excel shows it (12.635 → 12.64), so both reports agree."""
+    """Rounded half up, as Excel shows it (12.635 -> 12.64), so both reports agree."""
     if val is None:
         return "-"
     rounded = Decimal(str(val)).quantize(Decimal(1).scaleb(-d), ROUND_HALF_UP)
@@ -197,7 +197,7 @@ def _draw_frame(c: rl_canvas.Canvas, info: _Report, page: int, total: int) -> No
     c.restoreState()
 
 
-# ── Page 1 ───────────────────────────────────────────────────────────────────
+# Page 1
 
 def _summary(files: list[dict]) -> Table:
     n = len(files)
@@ -212,7 +212,7 @@ def _summary(files: list[dict]) -> Table:
         ("Average quality", f"{avg:.1f} %",
          f"lowest {lowest['quality_pct']:.1f} % · {lowest['filename']}" if lowest and n > 1 else ""),
         ("Good / Warning / Fail", f"{good} / {warn} / {n - good - warn}",
-         f"Good ≥ {THRESHOLD_GOOD:g} %, Warning ≥ {THRESHOLD_WARNING:g} %"),
+         f"Good from {THRESHOLD_GOOD:g} %, Warning from {THRESHOLD_WARNING:g} %"),
         ("Thinnest valid reading", _num(thinnest["min_value"] if thinnest else None, 2, " mm"),
          thinnest["filename"] if thinnest else ""),
     ])
@@ -254,8 +254,8 @@ def _results(files: list[dict]) -> Table:
 def _method() -> Table:
     upper = f"{UPPER_THRESHOLD_MULTIPLIER * 100:g} %"
     text = (
-        f"<b>Quality</b> = valid cells ÷ all cells of a file (GOOD ≥ {THRESHOLD_GOOD:g} %, "
-        f"WARNING ≥ {THRESHOLD_WARNING:g} %, otherwise FAIL). Not valid: empty or zero, negative, above "
+        f"<b>Quality</b> = valid cells divided by all cells of a file (GOOD at {THRESHOLD_GOOD:g} % or more, "
+        f"WARNING at {THRESHOLD_WARNING:g} % or more, otherwise FAIL). Not valid: empty or zero, negative, above "
         f"{upper} of nominal, and below the file's threshold unless confirmed real on the A-scan. "
         f"<b>High</b> = above {upper} of nominal. Thicknesses are in mm."
         "<br/>This report describes the quality of the inspection data only. It is not a fitness-for-service "
@@ -282,7 +282,7 @@ def _sign_off(prepared_by: str) -> Table:
     return t
 
 
-# ── One page per file ────────────────────────────────────────────────────────
+# One page per file
 
 class _MapImage(Flowable):
     """The cell map, scaled without smoothing so every cell stays a block,
@@ -324,7 +324,7 @@ def _legend(lo: float | None, hi: float | None) -> Table:
     items: list[Any] = []
     widths: list[float] = []
     if lo is not None and hi is not None:
-        items += [_swatch(*MAP_SCALE), Paragraph(f"Valid, {lo:.2f} → {hi:.2f} mm", _SMALL)]
+        items += [_swatch(*MAP_SCALE), Paragraph(f"Valid, {lo:.2f} to {hi:.2f} mm", _SMALL)]
         widths += [40, 100]
     for colour, label in MAP_LEGEND:
         items += [_swatch(colour), Paragraph(_esc(label), _SMALL)]
@@ -336,8 +336,8 @@ def _legend(lo: float | None, hi: float | None) -> Table:
 
 
 def _map(m: dict) -> list:
-    where = (f"Along the joint (→) {m.get('from_pos', '')} to {m.get('to_pos', '')}  ·  "
-             f"around it (↓) {m.get('from_angle', '')}° to {m.get('to_angle', '')}°")
+    where = (f"Along the joint (left to right) {m.get('from_pos', '')} to {m.get('to_pos', '')}  ·  "
+             f"around it (top to bottom) {m.get('from_angle', '')}° to {m.get('to_angle', '')}°")
     if m.get("rows_per_px", 1) > 1:
         where += f"  ·  {m['rows_per_px']} positions per column, the worst cell shown"
     out = [_section("Cell map"), Paragraph(_esc(where), _SMALL), Spacer(1, 4),
@@ -357,7 +357,7 @@ def _areas(areas: list[dict]) -> list:
     rows: list[list[Any]] = [["#", "Cells", "Confirmed real", "Thinnest", "At position", "At angle",
                               "Along the joint", "Around it"]]
     def span(a: str, b: str, unit: str = "") -> str:
-        return f"{a}{unit}" if a == b else f"{a}{unit} – {b}{unit}"
+        return f"{a}{unit}" if a == b else f"{a}{unit} to {b}{unit}"
     for k, a in enumerate(areas[:MAX_AREAS], 1):
         rows.append([str(k), f"{a['cells']:,}", f"{a['real']:,}", _num(a["min_value"], 2, " mm"),
                      a["position"], f"{a['angle']}°", span(a["from_pos"], a["to_pos"]),

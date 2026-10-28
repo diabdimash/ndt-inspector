@@ -42,13 +42,13 @@ def _stats_values(stats: dict) -> list:
     return [stats.get(c, _STATS_DEFAULTS.get(c, 0)) for c in _STATS_COLUMNS]
 
 
-# ── Data directory ───────────────────────────────────────────────────────────
+# Data directory
 
 def get_db_path() -> Path:
     return get_data_dir() / "data.db"
 
 
-# ── Database connection ──────────────────────────────────────────────────────
+# Database connection
 
 # One connection per thread: heavy work (uploads, recalculation, exports)
 # runs in worker threads, and sqlite3 connections must not be shared
@@ -109,7 +109,7 @@ class StorageError(Exception):
     """The database cannot be used (the message says why and what to do)."""
 
 
-# ── Schema versions ──────────────────────────────────────────────────────────
+# Schema versions
 #
 # PRAGMA user_version records which migrations a database has had. Each
 # migration runs in one transaction together with the version bump, after a
@@ -313,7 +313,7 @@ def _init_schema(conn: sqlite3.Connection, db_path: Path):
              f" (backup before upgrade: {backup})" if backup else "")
 
 
-# ── Compression helpers ──────────────────────────────────────────────────────
+# Compression helpers
 
 def _compress_grid(grid_data: list[list[Any]]) -> bytes:
     """Serialize grid to JSON then gzip. Typically 10-15x compression."""
@@ -327,7 +327,7 @@ def _decompress_grid(blob: bytes) -> list[list[Any]]:
     return json.loads(raw)
 
 
-# ── Session CRUD ─────────────────────────────────────────────────────────────
+# Session CRUD
 
 def new_session_id() -> str:
     return uuid.uuid4().hex[:12]
@@ -435,7 +435,7 @@ def get_session(session_id: str) -> dict | None:
     }
 
 
-# ── File CRUD ────────────────────────────────────────────────────────────────
+# File CRUD
 
 def add_file(session_id: str, filename: str, grid_data: list[list[Any]],
              row_labels: list[str], col_labels: list[str],
@@ -589,7 +589,7 @@ def load_file_grid(file_id: int) -> dict | None:
     }
 
 
-# ── Migration from old JSON sessions ────────────────────────────────────────
+# Migration from old JSON sessions
 
 def migrate_json_sessions():
     """
@@ -667,7 +667,7 @@ def _import_json_session(conn, sid, name, mfr, created, updated, data):
         )
 
 
-# ── A-scan path ──────────────────────────────────────────────────────────────
+# A-scan path
 
 def update_ascan_path(file_id: int, ascan_path: str):
     """Store the A-scan TXT file path for a file."""
@@ -683,7 +683,7 @@ def get_ascan_path(file_id: int) -> str:
     return r["ascan_path"] if r and r["ascan_path"] else ""
 
 
-# ── Cell Reviews (Real / Not Real markings) ──────────────────────────────────
+# Cell Reviews (Real / Not Real markings)
 
 def upsert_cell_review(
     file_id: int, row_idx: int, col_idx: int,

@@ -1,7 +1,7 @@
 """The page frame: sidebar navigation and the routed screen area.
 
 Every screen has its own address (``/session/<id>/review`` …), so back
-and forward work: Alt+←/→ and the mouse's side buttons in the app window
+and forward work: Alt+Left/Right and the mouse's side buttons in the app window
 (it has no browser buttons), or the browser's own. The sidebar stays on
 every screen (in a narrow window it shrinks to icons) and every screen
 below it has a breadcrumb or a close button back up.

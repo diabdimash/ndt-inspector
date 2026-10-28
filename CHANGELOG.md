@@ -48,7 +48,7 @@ the version in `version.py` and the release tag must match.
   (incremental auto-vacuum; switched on once, 0.4 s for a 32 MB database).
 - Backups before a database upgrade are compacted and only two are kept,
   newest by date.
-- The previous version's backup (~110–170 MB) and staged downloads are
+- The previous version's backup (~110-170 MB) and staged downloads are
   removed when the app starts; the A-scan index cache holds one file
   (~80 MB for a long joint) instead of three; app.log is kept under 5 MB
   while the app runs.
@@ -65,8 +65,8 @@ the version in `version.py` and the release tag must match.
   across screens.
 - Sidebar: Quit and the update button are gone (closing the window quits;
   the version at the bottom checks for updates when clicked), and so are
-  the back / forward arrows — every screen has the sidebar and, below a
-  session, a breadcrumb or close button; Alt + ← / → still work.
+  the back / forward arrows - every screen has the sidebar and, below a
+  session, a breadcrumb or close button; Alt + Left / Right still work.
 - The window's title bar and border take the app's colours (Windows 11)
   and the title is just "NDT Inspector".
 - Add files uses the full width, lined up with the breadcrumb, with the
@@ -76,7 +76,7 @@ the version in `version.py` and the release tag must match.
 - Sharp text on every monitor: the window is per-monitor DPI aware, so
   Windows no longer stretches it (blurry) on a screen whose scaling
   differs from the main one.
-- Larger on big screens: Settings → Display sets the size (Auto, 90–150 %);
+- Larger on big screens: Settings > Display sets the size (Auto, 90-150 %);
   Auto draws the app larger on large monitors and follows the window to
   another monitor. Ctrl + mouse wheel zooms too, and the size is
   remembered.
@@ -93,7 +93,7 @@ the version in `version.py` and the release tag must match.
   no separate % columns); each file's sheet is its settings and its cells.
   Gridlines are back.
 - PDF report: each file's page shows its minimum and maximum valid reading.
-- The icon is a crisp 3 × 3 grid up to 48 px (title bar, taskbar, Start
+- The icon is a crisp 3 x 3 grid up to 48 px (title bar, taskbar, Start
   menu, desktop), drawn on whole pixels so it stays sharp.
 
 ## 2.5.0
@@ -113,7 +113,7 @@ the version in `version.py` and the release tag must match.
 - First start shows a welcome page: what the app does in four steps, a
   sample session to try everything on (sample grids, a threshold and a
   matching A-scan) and a one-minute guided tour over the real screens.
-  Both are in Settings → Help & about, which also shows the licence and
+  Both are in Settings > Help & about, which also shows the licence and
   opens the open-source notices.
 - The Threshold menu of the selection bar is laid out properly again
   (current value, Enter to set, Remove only when there is one).
@@ -125,7 +125,7 @@ the version in `version.py` and the release tag must match.
   window to the front. Reports are saved with Windows' Save dialog. PCs
   without Microsoft Edge WebView2 (part of Windows 11 and current Windows
   10) keep using the browser.
-- Back and forward arrows at the top of the sidebar (also Alt+← / Alt+→
+- Back and forward arrows at the top of the sidebar (also Alt+Left / Alt+Right
   and the mouse's side buttons), since the window has no browser buttons.
 - In a narrow window the sidebar shrinks to icons instead of disappearing,
   so Sessions, Settings, the recent sessions and Quit are always reachable.
@@ -150,7 +150,7 @@ A new look and a faster review. Data from 2.3 is used as it is.
   delete them (the old Preset / Bulk Min toolbar is gone).
 - One status badge style everywhere (Good / Warning / Fail, Real / Not real).
 - A file opens in the **file inspector**. A sidebar holds the file's record:
-  **Settings** (pipe type, nominal, threshold, A-scan file — each in a field
+  **Settings** (pipe type, nominal, threshold, A-scan file - each in a field
   box with a pencil or an arrow, so it is clear they can be changed; an
   unset threshold or A-scan file shows a dashed "Set threshold" / "Link
   A-scan file") and **File** facts that cannot be changed (model, grid,
@@ -186,7 +186,7 @@ A new look and a faster review. Data from 2.3 is used as it is.
 - NDT Inspector now comes as an installer, `NDT-Inspector-2.4.0-Setup.exe`.
   It installs for the current user without administrator rights (into
   `%LOCALAPPDATA%\Programs\NDT Inspector`), adds a Start-menu entry, an
-  optional desktop icon and an uninstall entry in Settings → Apps.
+  optional desktop icon and an uninstall entry in Settings > Apps.
   Uninstalling keeps your data. Setup asks you to quit the app if it is
   running.
 - In-app updates download the new installer and run it silently in the
@@ -247,7 +247,7 @@ automatically on first start.
   updates), saves are atomic, all tabs share one presets list.
 
 ### Security
-- NiceGUI 2.24 → 3.18 (fixes 14 published advisories).
+- NiceGUI 2.24 to 3.18 (fixes 14 published advisories).
 - The app answers only this browser: a per-launch access key, localhost
   Host check, and one running copy per Windows log-on.
 - Updates: pre-releases sort correctly; Cancel stops a download; the update

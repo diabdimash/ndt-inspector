@@ -7,7 +7,7 @@ from core import calculate_cleanliness, calculate_stats_fast, parse_file, parse_
 from core.cleanliness import status_for
 from core.presets import detect_joint_type, detect_pipe_type, load_presets, save_presets
 
-# ── Pipe / joint detection ───────────────────────────────────────────────────
+# Pipe / joint detection
 
 @pytest.mark.parametrize("name, expected", [
     ("Joint12_BR_lock.csv", "Booster Line"),      # "lock" contains CK
@@ -40,7 +40,7 @@ def test_presets_roundtrip(isolated_data_dir):
     assert load_presets()["MR-6"]["Booster Line"]["Standard"]["nominal_wall_in"] == 1.0
 
 
-# ── Parser ───────────────────────────────────────────────────────────────────
+# Parser
 
 def test_parse_sample():
     gf = parse_file(str(SAMPLES / "sample_BR_issues.csv"))
@@ -74,7 +74,7 @@ def test_mm_header_files():
     assert gf.grid_data[1][1] is None
 
 
-# ── Cleanliness ──────────────────────────────────────────────────────────────
+# Cleanliness
 
 def _br_grid():
     gf = parse_file(str(SAMPLES / "sample_BR_issues.csv"))
@@ -122,7 +122,7 @@ def test_confirmed_real_cells_count_as_valid():
 
 def test_reviews_of_cells_above_threshold_are_ignored():
     grid, _, _ = _br_grid()
-    s = calculate_stats_fast(grid, 12.7, 12.65, confirmed_real={(0, 0)})  # 12.66 ≥ min
+    s = calculate_stats_fast(grid, 12.7, 12.65, confirmed_real={(0, 0)})  # 12.66 >= min
     assert s.below_min_real == 0
 
 
@@ -133,7 +133,7 @@ def test_status_thresholds():
     assert status_for(79.9) == "fail"
 
 
-# ── Storage + models ─────────────────────────────────────────────────────────
+# Storage + models
 
 def test_reopened_session_keeps_percentages_and_reviews():
     import core.storage as st

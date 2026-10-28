@@ -43,7 +43,7 @@ class PageState:
         self.header_refresh: Callable[[], object] | None = None   # a session's tab counts
         self._refresh_nav: Callable[[], object] | None = None
 
-    # ── Navigation ──────────────────────────────────────────────────
+    # Navigation
     def bind(self, refresh_nav: Callable[[], object]) -> None:
         self._refresh_nav = refresh_nav
 
@@ -92,7 +92,7 @@ class PageState:
         """Make ``session_id`` the open session (a screen's address names it)."""
         return session_id == self.session_id or self.open_session(session_id)
 
-    # ── Session ─────────────────────────────────────────────────────
+    # Session
     def open_session(self, session_id: str) -> bool:
         loaded = session_service.load(session_id)
         if loaded is None:
@@ -117,7 +117,7 @@ class PageState:
     def file_by_id(self, file_id: int | None) -> FileAnalysis | None:
         return next((f for f in self.files if f.file_id == file_id), None)
 
-    # ── File table ──────────────────────────────────────────────────
+    # File table
     def sorted_files(self) -> list[FileAnalysis]:
         return sorted(self.files, key=lambda f: sort_key(f, self.sort_col), reverse=not self.sort_asc)
 

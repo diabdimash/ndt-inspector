@@ -1,6 +1,6 @@
 """The guided tour: over the sample session's real screens, the page dims,
 one part is outlined and a card explains it (Next / Back / Skip, arrow keys
-and Esc). Started from the welcome page or Settings → Help & about, which
+and Esc). Started from the welcome page or Settings > Help & about, which
 open ``/session/<sample>?tour=1``; the session screen then calls ``run``.
 
 The tour runs in the browser. Each step names the element to outline and
@@ -25,7 +25,7 @@ def _subnav(label: str) -> dict:
 
 
 STEPS = [
-    # ── The session ──────────────────────────────────────────────────────
+    # The session
     {"sel": ".sidebar", "title": "Everything starts here",
      "text": "Your sessions, Settings and your recent sessions are always in this sidebar. The version "
              "at the bottom checks for updates when clicked."},
@@ -50,7 +50,7 @@ STEPS = [
     {"sel": ".tabs.flush", "go": [_SESSION], "title": "Files and Review",
      "text": "Files is the table you have seen. Review takes you through every cell below the threshold "
              "in this session, file by file."},
-    # ── The file inspector ───────────────────────────────────────────────
+    # The file inspector
     {"sel": ".map-scroll", "go": [_SESSION, {"click": ".cell-name", "text": "Joint12_BR.csv"}],
      "title": "The cell map",
      "text": "Every square is one reading, the joint unrolled flat: along it to the right, around it "
@@ -68,7 +68,7 @@ STEPS = [
      "go": [_SESSION, {"click": ".cell-name", "text": "Joint12_BR.csv"}], "title": "Cells",
      "text": "Every problem cell with its reading and its review, and the review log: who decided "
              "what, and when."},
-    # ── The A-scan review ────────────────────────────────────────────────
+    # The A-scan review
     {"sel": ".wave-card",
      "go": [_SESSION, {"click": ".tabs.flush .tab", "text": "Review"}], "title": "The A-scan",
      "text": "Each cell below the threshold is checked on its waveform. The cursors sit on the front- and "
@@ -83,7 +83,7 @@ STEPS = [
      "go": [_SESSION, {"click": ".tabs.flush .tab", "text": "Review"}], "title": "The queue",
      "text": "Every cell to review, thinnest first, with its decision. Click one to jump to it. The file "
              "to review is picked in the header."},
-    # ── Settings ─────────────────────────────────────────────────────────
+    # Settings
     {"sel": ".models-list", "go": [_SETTINGS, _subnav("Models")], "pre": [_subnav("Models")],
      "title": "Models",
      "text": "Each riser model (MR-6, HMF, FT-H…) has its own nominal walls. A session uses one model. "
@@ -106,7 +106,7 @@ STEPS = [
              "notices are here too."},
     {"title": "That's the tour",
      "text": "Try anything on the sample session; your own sessions are not touched. Close the window to "
-             "quit - everything is saved. Alt + ← / → go back and forward."},
+             "quit - everything is saved. Alt + Left / Right go back and forward."},
 ]
 
 _JS = r"""

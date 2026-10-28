@@ -1,82 +1,74 @@
-# NDT Data Quality Inspector
+# NDT Inspector
 
-Desktop tool for checking the data quality of ultrasonic (UT) wall-thickness
-scans of riser pipe joints (Main Tube, Choke/Kill and Booster lines). Built on
-[NiceGUI](https://nicegui.io) and packaged as a Windows `.exe` with PyInstaller
-(business logic compiled with Cython).
+Windows app for checking the quality of ultrasonic (UT) wall thickness data
+from riser joints (Main Tube, Choke/Kill and Booster lines) before it goes
+into a report.
 
-## What it does
+You load the thickness grids exported by the scanner, the app scores how much
+of each joint holds a usable reading, and you go through the thin spots on the
+A-scan and mark each one as real or not. At the end you export an Excel file
+and a PDF report.
 
-1. **Add files**: drop CSV or `.xlsx` grids, check the pipe type read from
-   each file name, then confirm. Instrument metadata is skipped, the header
-   row (including `mm` labels) and the position index column are detected.
-2. **Classify** every cell: empty/zero, negative, above 120 % of nominal, or
-   below a user-set minimum. Quality % = valid cells ÷ total cells:
-   ≥ 90 % GOOD, ≥ 80 % WARNING, otherwise FAIL.
-3. **Review** below-minimum cells in the review queue: each cell's A-scan
-   waveform (draggable front/back cursors give a thickness) and two buttons,
-   *Real* or *Not real* (keys R / N), that save and move to the next cell.
-   A cell confirmed **Real** is a true thin-wall reading: it counts as valid
-   data and is reported separately as "confirmed real".
-4. **Store** everything in SQLite at `%LOCALAPPDATA%\NDTInspector\data.db`
-   (presets in `presets.json` next to it).
-5. **Export** Excel (summary + per-file sheets, optional cell lists with review
-   status) and a PDF inspection record (summary with sign-off block, then a
-   page per file with its cell map, thin areas and reviewed cells).
+It is written in Python with [NiceGUI](https://nicegui.io), compiled with
+Cython and packaged with PyInstaller and Inno Setup.
 
-On first start a welcome page offers a sample session (bundled sample grids
-with a threshold and a matching A-scan) and a one-minute guided tour; both
-are also in Settings → Help & about.
+## How it works
+
+1. Add CSV or .xlsx grids to a session. The pipe type is taken from the file
+   name (MT, CK, BR and so on) and can be changed before the files are saved.
+   Header rows, mm labels and the position column are picked up automatically.
+2. Each cell is classed as valid, empty or zero, negative, high (above 120% of
+   nominal) or below the threshold you set. Quality is valid cells divided by
+   all cells: 90% or more is GOOD, 80% or more is WARNING, anything lower is
+   FAIL.
+3. Cells below the threshold go into a review queue. For each one you see the
+   A-scan waveform with front and back wall cursors, and you mark it Real or
+   Not real (keys R and N). A cell confirmed as real is a genuine thin reading:
+   it counts as valid and is listed separately in the reports.
+4. Export an Excel workbook (summary plus a sheet per file) or a PDF report
+   (summary with a sign-off block, then a page per file with its cell map, thin
+   areas and reviewed cells).
+
+Everything is stored locally in SQLite in `%LOCALAPPDATA%\NDTInspector`.
+
+The first time the app starts it shows a short welcome page with a sample
+session and a guided tour. Both can be opened again later from
+Settings > Help & about.
 
 ## Installing
 
-**First install — the one link to hand out:**
-<https://github.com/diabdimash/ndt-inspector-releases/releases/latest/download/NDT-Inspector-Setup.exe>
-always downloads the newest installer (each release carries a copy under
-this fixed name).
+Send people this link. It always points to the newest installer:
 
-1. Open the link; the browser downloads `NDT-Inspector-Setup.exe` (≈ 45 MB).
-2. Run it. Until the program is code-signed, Windows SmartScreen may say
-   *"Windows protected your PC"*: click **More info → Run anyway**.
-3. Accept the licence, keep the suggested folder, tick the desktop icon if
-   wanted, **Install**, then **Finish** — NDT Inspector opens and shows the
-   welcome page with the sample session and the tour.
+https://github.com/diabdimash/ndt-inspector-releases/releases/latest/download/NDT-Inspector-Setup.exe
 
-No administrator rights are needed. From then on updates come from inside
-the app (a banner, **Install & restart**).
+Run the downloaded file. Until the exe is code signed, Windows SmartScreen may
+show "Windows protected your PC"; click More info, then Run anyway. No admin
+rights are needed.
 
-Run `NDT-Inspector-<version>-Setup.exe`. It installs for the current Windows
-user only (no administrator rights needed) into
-`%LOCALAPPDATA%\Programs\NDT Inspector`, adds NDT Inspector to the Start
-menu (and, if ticked, the desktop) and to *Settings → Apps*, where it can be
-uninstalled. Uninstalling removes the program but keeps the data in
-`%LOCALAPPDATA%\NDTInspector`. Later versions install themselves from inside
-the app (see below); running a newer Setup by hand also works. If NDT
-Inspector is running, Setup asks you to quit it first.
+The app installs for the current user into
+`%LOCALAPPDATA%\Programs\NDT Inspector` and shows up in the Start menu and in
+Settings > Apps, where it can be uninstalled. Uninstalling keeps the data
+folder. If the app is running, the installer asks you to close it first.
 
-## Starting and stopping (packaged app)
+After that, new versions are offered inside the app and install with one
+click (Install & restart).
 
-- **Start:** *NDT Inspector* in the Start menu (or the desktop icon). It
-  opens in a window of its own (Microsoft Edge WebView2, part of Windows 11
-  and current Windows 10). Without WebView2, or with the environment
-  variable `NDT_BROWSER=1`, it opens in the default browser instead.
-- **Navigate:** the sidebar is on every screen (icons only in a narrow
-  window); its arrows go back and forward, as do Alt+← / Alt+→ and the
-  mouse's side buttons.
-- **Stop:** close the window, or click the power button at the bottom of the
-  sidebar. In a browser, the app stops by itself about 20 seconds after the
-  last tab closes; reloading the page is fine.
-- **Starting it again while it runs** brings the running copy to the front
-  instead of starting a second one.
-- The app only answers this browser on this PC: it listens on `127.0.0.1`,
-  checks the Host header, and requires a per-launch access key (passed to
-  the browser once, then kept in a cookie). Other users on a shared Windows
-  server cannot open someone else's copy.
-- Logs: `%LOCALAPPDATA%\NDTInspector\logs\app.log`. If the app cannot start,
-  a message box points there.
-- Data: `%LOCALAPPDATA%\NDTInspector` (database, presets, logs, database
-  backups taken before every schema upgrade). Versions before 2.3 used
-  `%APPDATA%`; data is moved over automatically once.
+## Using the packaged app
+
+- It opens in its own window (Microsoft Edge WebView2, which comes with
+  Windows 11 and current Windows 10). On a PC without WebView2, or with the
+  environment variable `NDT_BROWSER=1`, it opens in the default browser.
+- Close the window to quit. Starting it again while it is running just brings
+  the open window to the front.
+- Alt+Left / Alt+Right and the mouse side buttons go back and forward.
+- Settings > Display changes the size. Auto makes it bigger on large screens,
+  and Ctrl + mouse wheel works too.
+- The local server only listens on 127.0.0.1 and needs a key that changes on
+  every start, so other users on a shared Windows server cannot open your
+  copy.
+- Logs are in `%LOCALAPPDATA%\NDTInspector\logs\app.log`.
+- Versions before 2.3 kept their data in `%APPDATA%`; it is moved over once,
+  automatically.
 
 ## Development
 
@@ -92,8 +84,10 @@ python -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-Then open <http://localhost:8090> (or set `NDT_WINDOW=1` to try the app
-window). Before pushing, run the same checks CI runs:
+Then open http://localhost:8090, or set `NDT_WINDOW=1` to run it in the app
+window instead.
+
+Checks (the same ones CI runs):
 
 ```bash
 .venv\Scripts\python -m ruff check .
@@ -107,137 +101,99 @@ window). Before pushing, run the same checks CI runs:
 .venv\Scripts\python -m pytest --cov
 ```
 
-`requirements.lock` pins every package (with hashes) for development, CI and
-release builds. To change a dependency, edit `requirements*.txt` and
-regenerate the lock:
+`requirements.lock` pins every package with hashes. To change a dependency,
+edit the `requirements*.txt` files and rebuild the lock:
 
 ```bash
 .venv\Scripts\python -m piptools compile --generate-hashes --allow-unsafe --strip-extras -o requirements.lock requirements-dev.txt
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, type check, tests with coverage
-and a dependency vulnerability audit on every push and pull request.
+## Building
 
-## Build the Windows app
+`BUILD.bat` produces `dist\NDT-Inspector-<version>-Setup.exe`, which is the
+only file users need. It compiles `core`, `export`, `services` and
+`models.py` with Cython, packages the app with PyInstaller, runs the packaged
+exe with `--selftest` (parses a sample and writes an Excel and a PDF, so a
+broken bundle fails here and not on someone's PC) and then builds the
+installer from `installer\NDT Inspector.iss`.
 
-`BUILD.bat` makes the installer, `dist\NDT-Inspector-<version>-Setup.exe`,
-the one file to give to users. It compiles the business logic (`core`,
-`export`, `services`, `models.py`) with Cython, packages everything with
-PyInstaller into `dist\NDT Inspector\`, runs the packaged exe with
-`--selftest` (parse a sample, write an Excel and a PDF report, so a bundle
-with missing modules fails the build instead of failing in the field), and
-wraps that folder in an installer with Inno Setup (`installer\NDT
-Inspector.iss`). `LICENSE.txt` (shown by Setup) and `THIRD_PARTY_NOTICES.txt`
-(generated from the bundled packages) are installed next to the exe.
+You need Visual Studio Build Tools (Desktop development with C++) for Cython
+and [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`winget install JRSoftware.InnoSetup`). `BUILD_TEST.bat` skips Cython and is
+handy for a quick check, but don't ship from it.
 
-It needs *Visual Studio Build Tools → Desktop development with C++* (for
-Cython) and [Inno Setup 6](https://jrsoftware.org/isinfo.php)
-(`winget install JRSoftware.InnoSetup`). `BUILD_TEST.bat` is a quicker build
-without Cython that starts the app afterwards; use it to check a change, not
-to ship.
+## Releases and updates
 
-## Releases and automatic updates
+The source stays in this private repo. Only the built app goes to the public
+[ndt-inspector-releases](https://github.com/diabdimash/ndt-inspector-releases)
+repo, which installed copies check at start and every 6 hours.
 
-Source stays in this private repo. Only the compiled build is published, to
-the public releases-only repo
-[`diabdimash/ndt-inspector-releases`](https://github.com/diabdimash/ndt-inspector-releases).
-Installed apps check it at start-up (and every 6 hours), show a banner when a
-newer version exists, and update themselves on **Install & restart**.
+To release:
 
-**Publishing a release**
+1. Bump `version.py` and add a section to `CHANGELOG.md`, then commit.
+2. `git tag -a v2.5.4 -m "One line that users will see in the update banner"`
+3. `git push origin main v2.5.4`
 
-1. Bump `version.py` (e.g. `2.4.0`), add a section to `CHANGELOG.md`, commit.
-2. `git tag -a v2.4.0 -m "One-line summary users see in the banner"`
-3. `git push origin main v2.4.0`
+The Release workflow then runs the checks, builds with Cython, runs the self
+test, signs the exe if a certificate is set up, builds the installer, signs
+the update manifest and publishes the installer (also as
+`NDT-Inspector-Setup.exe`), a zip and `latest.json`. Tags with a suffix, like
+`v2.5.4-rc1`, become pre-releases, which installed apps ignore.
 
-The *Release* GitHub Action then installs the locked dependencies, runs lint,
-type check, tests and the vulnerability audit, builds with Cython, runs the
-self-test, code-signs the exe (if a certificate is configured), builds and
-signs `NDT-Inspector-2.4.0-Setup.exe`, packages
-`NDT-Inspector-2.4.0-win64.zip`, signs `latest.json` and publishes all three
-to the releases repo. A tag with a suffix (`v2.4.0-rc1`) is published as a
-pre-release, which installed apps ignore.
+How an update is installed: the app downloads the installer into
+`%LOCALAPPDATA%\NDTInspector\updates` and checks its size and SHA-256 against
+the signed manifest. A small script waits for the app to close, backs up the
+current version, runs the installer silently over it, puts the backup back if
+anything fails and restarts the app. User data is never touched. The script
+writes `update.log` and the installer writes `setup.log` in the same folder.
 
-**How an update is applied**
+Copies older than 2.4 were unzipped by hand. They still update from the zip
+listed in the same manifest, and their next update after that goes through the
+installer.
 
-The app downloads the installer to `%LOCALAPPDATA%\NDTInspector\updates`
-and checks its size and SHA-256 (both inside the signed manifest). A small
-script then waits for the app to exit, backs up the exe and `_internal`
-folder, runs the installer silently into the app's own folder, restores the
-backup if it fails, and starts the app again. The whole build is replaced
-every time, because compiled `.pyd` modules only work with the Python they
-were built with. Data in `%LOCALAPPDATA%\NDTInspector` (sessions, reviews,
-presets) is never touched. The script logs to `update.log` and the installer
-to `setup.log`, both in that `updates` folder.
+The manifest is signed with Ed25519. The public key is built into the app
+(`core/update_config.py`) and the private key is the `NDT_UPDATE_SIGNING_KEY`
+Actions secret, made with `tools/make_signing_key.py`. Keep a backup of that
+key: without it no installed copy will accept a new release.
 
-Copies older than 2.4 were unzipped by hand and do not know the installer:
-they read the zip from the same manifest and copy it over their folder as
-before. Their next update (2.4 → later) runs the installer into that same
-folder, after which they appear in *Settings → Apps* like a fresh install.
+To update from somewhere else, for example a network share, set
+`NDT_UPDATE_MANIFEST` to a URL or a path to a `latest.json` built with
+`python release.py --sign --url-base ""`.
 
-Windows limits paths to 260 characters, and the bundle's deepest files sit
-about 110 characters below the app folder; the default install folder is
-well inside that. A hand-picked very deep folder stops the app from starting.
+Secrets needed in this repo (Settings > Secrets and variables > Actions):
 
-**Signing key.** Manifests are signed with Ed25519. The public key is
-compiled into the app (`core/update_config.py`). The private key is the
-`NDT_UPDATE_SIGNING_KEY` Actions secret (created by
-`tools/make_signing_key.py`). Keep a backup of it. Without it, no installed
-copy will accept a new release.
-
-**Other sources.** Set `NDT_UPDATE_MANIFEST` to a URL or to a `latest.json`
-on a network share to use a different update source. Make that `latest.json`
-with `python release.py --sign --url-base ""` so the installer and zip are
-found next to it.
-Copies in a folder the user cannot write to (e.g. `Program Files`) are told
-to download the update manually instead.
-
-**One-time setup** (Settings → Secrets and variables → Actions in this repo):
-
-| Secret | Value |
+| Secret | What it is |
 |---|---|
-| `NDT_UPDATE_SIGNING_KEY` | contents of the private key file |
-| `RELEASES_REPO_TOKEN` | fine-grained token, *Contents: read and write* on the releases repo only |
-| `WINDOWS_CERT_PFX_BASE64` *(optional)* | base64 of an Authenticode code-signing `.pfx`; removes the SmartScreen "unknown publisher" warning |
-| `WINDOWS_CERT_PASSWORD` *(optional)* | the `.pfx` password |
+| `NDT_UPDATE_SIGNING_KEY` | the private key file's contents |
+| `RELEASES_REPO_TOKEN` | fine-grained token with Contents read/write on the releases repo |
+| `WINDOWS_CERT_PFX_BASE64` (optional) | base64 of a code signing .pfx, removes the SmartScreen warning |
+| `WINDOWS_CERT_PASSWORD` (optional) | password for the .pfx |
 
-## Layout
+## Code layout
 
-Three layers: the screens (`views/`) call the application services
-(`services/`), which use the engine (`core/`) and reports (`export/`). Screens
-never touch the database directly (a test enforces this), and their looks
-come from one stylesheet, `assets/app.css`.
+Screens (`views/`) only talk to `services/`, which use the engine in `core/`
+and the report writers in `export/`. A test makes sure no screen touches the
+database directly. All styling is in `assets/app.css`.
 
-| Path | Purpose |
+| Path | What's in it |
 |---|---|
-| `core/grid_parser.py` | CSV/XLSX → grid + position labels |
-| `core/cleanliness.py` | Cell classification and quality statistics |
-| `core/storage.py` | SQLite persistence: versioned schema, backups, review history |
-| `core/paths.py` | Where app data lives |
-| `core/ascan.py` | Indexes multi-GB A-scan TXT files, reads waveforms |
-| `core/presets.py` | Manufacturer nominal thicknesses, pipe-type detection |
-| `models.py` | `FileAnalysis` and stats conversion (pure data, no database) |
-| `services/` | What the screens can do: sessions, files, reviews, presets, reports |
-| `views/shell.py` | Page frame: sidebar and the screen area |
-| `views/sessions.py`, `session.py` | Sessions list; a session's files, summary and bulk settings |
-| `views/file_panel.py` | File record panel: settings, composition, wall map, problems, history |
-| `views/review.py`, `waveform.py` | A-scan review queue and the interactive waveform |
-| `views/upload.py`, `settings.py` | Add files; models, updates, data, about |
-| `views/state.py` | Per-tab UI state and the one-change-at-a-time guard |
-| `ui_common.py` | Small UI building blocks (buttons, chips, bars, dialogs) |
-| `assets/app.css` | The stylesheet |
-| `export/` | Excel and PDF reports, A-scan SVGs |
-| `build_app.py` | Cython + PyInstaller build with self-test, then the installer |
-| `installer/NDT Inspector.iss` | Inno Setup script for the per-user installer |
-| `core/updater.py` | Update check, signed manifest, download, swap |
-| `views/updates.py` | Update banner and install dialog |
-| `views/lifecycle.py` | Start/stop, single instance, access key |
-| `release.py` | Installer + zip + signed `latest.json` for a release |
-| `version.py` | The app version (single source) |
-| `tools/` | Signing key, third-party notices and app icon (`make_icon.py`) generators |
-| `CHANGELOG.md` | What changed in each version |
+| `core/grid_parser.py` | reads CSV/XLSX into a grid with position labels |
+| `core/cleanliness.py` | cell classes and quality figures |
+| `core/storage.py` | SQLite: schema versions, backups, review history |
+| `core/ascan.py` | indexes large A-scan TXT files and reads waveforms |
+| `core/presets.py` | nominal thicknesses per model, pipe type from file names |
+| `core/updater.py` | update check, signed manifest, download, install |
+| `models.py` | `FileAnalysis` and stats conversion |
+| `services/` | sessions, files, reviews, presets, reports, the sample session |
+| `views/` | the screens: sessions, session, file inspector, review, upload, settings, tour |
+| `views/lifecycle.py` | start and stop, single instance, access key, window |
+| `window_host.py` | set-up of the app window process (DPI, zoom) |
+| `export/` | Excel and PDF reports |
+| `installer/NDT Inspector.iss` | Inno Setup script |
+| `build_app.py`, `release.py` | build with self test, release packaging |
+| `tools/` | signing key, third-party notices, app icon |
 
-## Things to verify with real data
+## Still to confirm with real data
 
-* A-scan lookup maps a grid cell's **row label to the A-scan Y position** and
-  its **column label to X**. Confirm this matches your instrument's axes.
+The A-scan lookup assumes a grid cell's row label is the A-scan Y position
+and its column label is X. Check that this matches your instrument.

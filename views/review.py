@@ -94,7 +94,7 @@ class ReviewScreen:
         self.loaded = False
         self.indexing = False
 
-    # ── Loading ─────────────────────────────────────────────────────
+    # Loading
     def build(self) -> None:
         self.render()
         ui.keyboard(on_key=self.on_key, ignore=["input", "textarea", "select"])
@@ -133,7 +133,7 @@ class ReviewScreen:
                 review_service.scan_for, self.index, self.items[self.idx].cell)
         self.render.refresh()
 
-    # ── Actions ─────────────────────────────────────────────────────
+    # Actions
     async def decide(self, is_real: bool) -> None:
         if self.saving or not self.items or self.scan is None:
             return
@@ -215,7 +215,7 @@ class ReviewScreen:
             notify(self.index_error, "negative")
         await self.show(self.idx)
 
-    # ── Drawing ─────────────────────────────────────────────────────
+    # Drawing
     @ui.refreshable_method
     def render(self) -> None:
         # The flex layout box sits inside the refreshable's own wrapper

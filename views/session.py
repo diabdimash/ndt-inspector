@@ -82,7 +82,7 @@ def open_count(state: PageState) -> int:
     return sum(f.stats.below_minimum for f in state.files if f.stats and f.minimum_mm > 0)
 
 
-# ── Header with tabs (shared by the Files and Review screens) ───────────────
+# Header with tabs (shared by the Files and Review screens)
 
 def session_header(state: PageState, tab: str, extra=None) -> None:
     """Breadcrumb, actions and the Files / Review tabs; ``extra`` draws
@@ -108,7 +108,7 @@ def session_header(state: PageState, tab: str, extra=None) -> None:
         model = field(ui.select(preset_service.manufacturer_options(state.presets, state.manufacturer),
                                 value=state.manufacturer), "w-sm").props('aria-label="Model"')
         if state.manufacturer not in state.presets:
-            notify(f'Model "{state.manufacturer}" is no longer in Settings › Models. '
+            notify(f'Model "{state.manufacturer}" is no longer in Settings > Models. '
                    "Pick another model or add it back before setting pipe types.", "warning")
 
         def _model(e):
@@ -183,7 +183,7 @@ def excel_dialog(state: PageState, files: list[FileAnalysis]) -> None:
     dlg.open()
 
 
-# ── Files screen ─────────────────────────────────────────────────────────────
+# Files screen
 
 def session_view(state: PageState) -> None:
     session_header(state, "files")
@@ -217,13 +217,13 @@ def session_view(state: PageState) -> None:
         div("spacer")
         legend()
     table()
-    div("footnote", text="Min, Max and Threshold in mm. Quality = valid cells ÷ all cells; "
-                         "good ≥ 90%, warning ≥ 80%. High = above 120% of nominal. "
+    div("footnote", text="Min, Max and Threshold in mm. Quality = valid cells / all cells; "
+                         "good from 90%, warning from 80%. High = above 120% of nominal. "
                          "Cells below the threshold that are confirmed real on the A-scan count as valid.")
     selbar()
 
 
-# ── Summary ──────────────────────────────────────────────────────────────────
+# Summary
 
 def _stat(label: str, value: str, sub: str = "", value_cls: str = ""):
     with div("stat"):
@@ -263,7 +263,7 @@ def _summary(state: PageState) -> None:
                     span("Review", "link").on("click", lambda: state.go("review")).mark("summary-review")
 
 
-# ── Table ────────────────────────────────────────────────────────────────────
+# Table
 
 def _table(state: PageState, table, summary, selbar) -> None:
     files = state.sorted_files()
@@ -369,7 +369,7 @@ def _row(state: PageState, fa: FileAnalysis, idx: int, changed, summary) -> None
     row()
 
 
-# ── Selection bar: bulk changes act on the selected rows ────────────────────
+# Selection bar: bulk changes act on the selected rows
 
 def _pipe_choices() -> list[tuple[str, str, str]]:
     out = []

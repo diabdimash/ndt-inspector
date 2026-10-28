@@ -9,7 +9,7 @@ from core.cleanliness import MM_PER_INCH
 from core.presets import detect_joint_type, detect_pipe_type, get_joint_types, get_nominal
 from models import FileAnalysis, stats_to_dict
 
-# ── Adding files ─────────────────────────────────────────────────────────────
+# Adding files
 
 @dataclass
 class UploadPreview:
@@ -73,7 +73,7 @@ def add_preview(session_id: str, preview: UploadPreview, manufacturer: str,
     return fa
 
 
-# ── Grid and scores ──────────────────────────────────────────────────────────
+# Grid and scores
 
 def release_grid(fa: FileAnalysis) -> None:
     """Free a saved file's grid after a one-off use (a long joint's grid is

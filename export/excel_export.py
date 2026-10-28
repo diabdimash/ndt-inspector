@@ -27,7 +27,7 @@ from export.report_info import provenance
 
 _EXCEL_MAX_ROWS = 1_048_576
 
-# ── Styles: the app's colours, used sparingly ────────────────────────────────
+# Styles: the app's colours, used sparingly
 
 _INK, _GREY, _RULE = "1F2937", "6B7280", "D9DEE7"
 _TILE = "F5F7FB"

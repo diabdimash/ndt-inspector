@@ -38,7 +38,7 @@ def test_index_and_read(tmp_path, encoding):
     assert idx.count == 9
     assert (0.0, -6.0) in idx.positions          # negative coordinates parse
     assert idx.header.velocity_mps == 5920
-    a = get_ascan_for_cell(idx, "6.0", "12.0")    # row label → Y, col label → X
+    a = get_ascan_for_cell(idx, "6.0", "12.0")    # row label -> Y, col label -> X
     assert (a.x_pos, a.y_pos) == (12.0, 6.0)
     assert len(a.amplitudes) == 100
     assert a.amplitudes[0] == 12.0 + 60 + 50

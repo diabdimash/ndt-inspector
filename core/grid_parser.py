@@ -78,7 +78,7 @@ def _to_float_safe(value: Any) -> float | None:
 
 
 def _convert_cell(text: str, decimal_comma: bool) -> Any:
-    """Text cell → None (empty), float, or the stripped string."""
+    """Text cell -> None (empty), float, or the stripped string."""
     s = text.strip()
     if s == "" or s == "-":
         return None
@@ -234,7 +234,7 @@ def _extract_labels_and_data(
 
 
 # ---------------------------------------------------------------------------
-# Rows of text → parsed rows
+# Rows of text -> parsed rows
 # ---------------------------------------------------------------------------
 
 
@@ -261,7 +261,7 @@ def _rows_from_text(
             continue
         mm_count = sum(1 for c in row[1:] if c.strip().lower().endswith("mm"))
         if mm_count > len(row) * 0.5:
-            # Position labels are kept as text ("0mm" → "0")
+            # Position labels are kept as text ("0mm" -> "0")
             header = ["Position"] + [_strip_mm(c) or None for c in row[1:]]
             result = [header]
             for raw in all_rows[i + 1:]:

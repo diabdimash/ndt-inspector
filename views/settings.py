@@ -41,7 +41,7 @@ def settings_view(state: PageState) -> None:
              "about": _about}.get(state.settings_tab, _models)(state)
 
 
-# ── Models ───────────────────────────────────────────────────────────────────
+# Models
 
 def _models(state: PageState) -> None:
     presets = state.presets
@@ -183,7 +183,7 @@ def _entry_row(presets: dict, model: str, pt: str, jt: str, values: dict) -> Non
         inp.on("keydown.enter", lambda _: _save())
 
 
-# ── Updates, data, about ─────────────────────────────────────────────────────
+# Updates, data, about
 
 def _updates(state: PageState) -> None:
     with div():
@@ -208,7 +208,7 @@ def _display(state: PageState) -> None:
     def _set(e):
         system.set_window_zoom(e.value)
         notify("Display size saved" if lifecycle.in_window() else
-               "Saved for the app window; in a browser use Ctrl + / Ctrl −")
+               "Saved for the app window; in a browser use Ctrl + / Ctrl -")
     with div("card", "card-pad"), div("kv"):
         span("Size", "k")
         field(ui.select(options, value=current, on_change=_set), "w-lg").mark("display-zoom")

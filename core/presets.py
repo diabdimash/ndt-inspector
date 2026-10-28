@@ -18,7 +18,7 @@ from core.paths import get_data_dir
 log = logging.getLogger(__name__)
 
 
-# ── Built-in defaults ────────────────────────────────────────────────────────
+# Built-in defaults
 
 _DEFAULT_PRESETS: dict = {
     "MR-6": {
@@ -78,7 +78,7 @@ _PIPE_TYPE_PATTERNS = {
 }
 
 
-# ── Persistence ──────────────────────────────────────────────────────────────
+# Persistence
 
 def _legacy_presets_path() -> Path:
     return Path.home() / ".ndt_inspector" / "presets.json"
@@ -145,7 +145,7 @@ def save_presets(presets: dict) -> None:
     os.replace(tmp, path)
 
 
-# ── Queries ──────────────────────────────────────────────────────────────────
+# Queries
 
 def get_manufacturers(presets: dict) -> list[str]:
     return list(presets.keys())
@@ -186,14 +186,14 @@ def get_nominal(
         return 0.5 if pipe_type == "Booster Line" else 1.0
 
 
-# ── Auto-detection ───────────────────────────────────────────────────────────
+# Auto-detection
 
 def _filename_tokens(filename: str) -> list[str]:
     """
     Split a filename stem into upper-case word tokens.
 
-    "Joint12_BR-lock.csv" → JOINT, 12, BR, LOCK
-    "MainTubeJoint7"      → MAINTUBEJOINT, MAIN, TUBE, JOINT, 7
+    "Joint12_BR-lock.csv" -> JOINT, 12, BR, LOCK
+    "MainTubeJoint7"      -> MAINTUBEJOINT, MAIN, TUBE, JOINT, 7
     Whole alphabetic runs are kept alongside their camelCase parts so that
     patterns like "MainTube" still match.
     """
@@ -234,7 +234,7 @@ def detect_joint_type(filename: str) -> str | None:
     return None
 
 
-# ── Mutations ────────────────────────────────────────────────────────────────
+# Mutations
 
 def _default_manufacturer_data() -> dict:
     """Template for a new custom manufacturer."""

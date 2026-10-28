@@ -50,7 +50,7 @@ PAGE_SIZE = 50
 _TABS = [("map", "Map"), ("profile", "Profile"), ("cells", "Cells")]
 _CELL_SIZES = [4, 7, 10, 14, 20]          # map zoom: pixels per cell
 _FILTERS = [("below", "Below threshold"), ("all", "All problems"), ("empty", "Empty / zero"),
-            ("negative", "Negative"), ("above", "Above 120% of nominal"), ("infinite", "Infinite (≥ 1000)")]
+            ("negative", "Negative"), ("above", "Above 120% of nominal"), ("infinite", "Infinite (1000 or more)")]
 _KIND_BADGE = {inspect_service.LOW: "fail", inspect_service.REAL: "info", inspect_service.SCALE0: "good",
                inspect_service.INVALID: "", inspect_service.EMPTY: ""}
 _ISSUE_LABELS = {"empty": "Empty / zero", "negative": "Negative", "above": "Above 120% nominal",
@@ -86,7 +86,7 @@ def pager(page: dict, total: int, refresh, page_size: int = PAGE_SIZE) -> None:
         refresh()
 
     with div("pager"):
-        span(f"Showing {p * page_size + 1}–{min((p + 1) * page_size, total)} of {total:,}")
+        span(f"Showing {p * page_size + 1}-{min((p + 1) * page_size, total)} of {total:,}")
         with div("pager-btns"):
             button(icon="first_page", kind="icon ghost", on_click=lambda: _go(0))
             button(icon="chevron_left", kind="icon ghost", on_click=lambda: _go(p - 1))
@@ -131,7 +131,7 @@ class FilePanel:
         self.inputs: dict = {}
         self.dlg: ui.dialog | None = None
 
-    # ── Life cycle ──────────────────────────────────────────────────
+    # Life cycle
     def open(self) -> None:
         with new_dialog(self.state.dialog_host) as dlg:
             self.dlg = self.state.panel = dlg
@@ -205,7 +205,7 @@ class FilePanel:
             self.dlg.close()
         self.state.go("review")
 
-    # ── Header: the close bar, the record sidebar and the results ───
+    # Header: the close bar, the record sidebar and the results
     @ui.refreshable_method
     def topbar(self) -> None:
         fa, s = self.fa, self.fa.stats
@@ -323,7 +323,7 @@ class FilePanel:
                 with div("stat-card"):
                     span("Quality", "stat-label")
                     div("stat-num", f"c-{s.status}", text=f"{s.quality_pct:.1f}%")
-                    span("valid cells ÷ all cells", "faint")
+                    span("valid cells / all cells", "faint")
                 with div("stat-card"):
                     span("Below threshold", "stat-label")
                     if fa.minimum_mm > 0:
@@ -370,7 +370,7 @@ class FilePanel:
                             span(label, "muted")
                             span(_pct(n, s.total_cells), "num")
 
-    # ── Tabs ────────────────────────────────────────────────────────
+    # Tabs
     @ui.refreshable_method
     def tabs(self) -> None:
         s = self.fa.stats
@@ -404,7 +404,7 @@ class FilePanel:
                 return
             {"map": self._map_tab, "profile": self._profile_tab, "cells": self._cells_tab}[self.tab]()
 
-    # ── Map: every cell, the joint unrolled flat ────────────────────
+    # Map: every cell, the joint unrolled flat
     def _select_area(self, i: int) -> None:
         self.area = i
         self.body.refresh()
@@ -466,7 +466,7 @@ class FilePanel:
                 span(f"{full.lo:.1f}", "num")
                 ui.html('<span class="cscan-scale"></span>')
                 span(f"{full.hi:.1f} mm", "num")
-                span("thin → thick", "faint")
+                span("thin to thick", "faint")
                 for cls, label in (("low", "Below threshold"), ("real", "Confirmed real"),
                                    ("empty", "No reading"), ("invalid", "Invalid")):
                     with ui.element("span").classes("key"):
@@ -489,8 +489,8 @@ class FilePanel:
                     with ui.element("tr").classes("picked" if self.area == i else "").on(
                             "click", lambda i=i: self._select_area(i)).mark(f"area-{i}"):
                         for text, cls in [(str(i + 1), "w-idx"),
-                                          (f"{a.from_pos} – {a.to_pos}", ""),
-                                          (f"{a.from_angle} – {a.to_angle}", ""),
+                                          (f"{a.from_pos} to {a.to_pos}", ""),
+                                          (f"{a.from_angle} to {a.to_angle}", ""),
                                           (f"{a.cells:,}", "r"),
                                           (f"{a.min_value:.2f} mm", "r c-fail"),
                                           (f"{a.min_value / nom * 100:.0f}%" if nom > 0 else "-", "r")]:
@@ -694,8 +694,8 @@ class FilePanel:
                 button(icon="close", kind="icon ghost", on_click=self._clear_selection, tooltip="Clear selection")
             with div("sel-facts"):
                 for label, value, cls in [
-                        ("Along the joint", f"{b.from_pos} – {b.to_pos} mm", ""),
-                        ("Around", f"{b.from_angle} – {b.to_angle}°", ""),
+                        ("Along the joint", f"{b.from_pos} to {b.to_pos} mm", ""),
+                        ("Around", f"{b.from_angle} to {b.to_angle}°", ""),
                         ("Thinnest", f"{b.thinnest:.2f} mm" if b.thinnest is not None else "-", ""),
                         ("Below threshold", f"{b.below:,} open · {b.real:,} real", "c-fail" if b.below else "")]:
                     with div("sel-fact"):
@@ -714,7 +714,7 @@ class FilePanel:
         self.tabs.refresh()
         self.body.refresh()
 
-    # ── Profile: along the joint, all angles or one ─────────────────
+    # Profile: along the joint, all angles or one
     def _cols(self) -> list[str]:
         cs = self.full
         return (cs.col_labels if cs else []) or [str(i) for i in range(cs.cols if cs else 0)]
@@ -795,7 +795,7 @@ class FilePanel:
             return self.areas[self.area].min_col
         return self.areas[0].min_col if self.areas else 0
 
-    # ── Cells ───────────────────────────────────────────────────────
+    # Cells
     def _cells(self, key: str) -> list:
         s = self.fa.stats
         if not s:
@@ -897,7 +897,7 @@ class FilePanel:
             if len(events) > 200:
                 div("muted", text=f"Showing the latest 200 of {len(events)} actions.")
 
-    # ── Settings changes ────────────────────────────────────────────
+    # Settings changes
     async def recalc(self) -> None:
         """Re-score after a settings change (in a worker thread). Changes
         made while a re-score runs are picked up by one more pass."""

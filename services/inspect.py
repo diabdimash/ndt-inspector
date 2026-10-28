@@ -75,7 +75,7 @@ def _classify(v: float | None, r: int, c: int, lim: _Limits) -> int:
     return SCALE0
 
 
-# ── C-scan ───────────────────────────────────────────────────────────────────
+# C-scan
 
 @dataclass
 class CScan:
@@ -277,7 +277,7 @@ def block(fa: FileAnalysis, r0: int, c0: int, r1: int, c1: int) -> Block | None:
                  (r1 - r0 + 1) * (c1 - c0 + 1), below, real, thinnest, where)
 
 
-# ── Wall along the joint, and spread of readings ─────────────────────────────
+# Wall along the joint, and spread of readings
 
 @dataclass
 class Profile:

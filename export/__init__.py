@@ -1,4 +1,4 @@
-"""NDT Inspector – report export."""
+"""NDT Inspector - report export."""
 
 from .excel_export import export_to_excel
 from .pdf_export import export_to_pdf

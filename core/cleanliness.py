@@ -17,10 +17,10 @@ from typing import Any
 # -- Thresholds ---------------------------------------------------------------
 
 MM_PER_INCH = 25.4
-UPPER_THRESHOLD_MULTIPLIER = 1.2   # Values above 120% of nominal → filtered
-THRESHOLD_GOOD = 90.0              # ≥ 90 % → GOOD
-THRESHOLD_WARNING = 80.0           # ≥ 80 % → WARNING, else FAIL
-INFINITE_VALUE_MM = 1000.0         # readings ≥ this are instrument "no echo" values
+UPPER_THRESHOLD_MULTIPLIER = 1.2   # Values above 120% of nominal -> filtered
+THRESHOLD_GOOD = 90.0              # >= 90 % -> GOOD
+THRESHOLD_WARNING = 80.0           # >= 80 % -> WARNING, else FAIL
+INFINITE_VALUE_MM = 1000.0         # readings >= this are instrument "no echo" values
 
 CellKey = tuple[int, int]          # (row_idx, col_idx)
 
